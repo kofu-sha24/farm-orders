@@ -1,0 +1,186 @@
+import { describe, expect, it } from "vitest";
+import { createDemoState, PRICING, ISSUER, DEMO_YEAR } from "./demo-data";
+import {
+  addOrder,
+  buildInvoices,
+  calcDestination,
+  codeFor,
+  customerRows,
+  invoiceChecks,
+  needsInvitation,
+  nextShipStatus,
+  orderTotal,
+  parcelsOf,
+  regionFromAddress,
+  setBilling,
+  setShipStatus,
+  shipCounts,
+  shipDateFor,
+  shippingCsv,
+  shippingGroups,
+  taxIncluded,
+} from "./orders";
+
+const state = createDemoState();
+const order = (code: string) => state.orders.find((o) => o.code === code)!;
+const dest = (id: string) => state.orders.flatMap((o) => o.destinations).find((d) => d.id === id)!;
+
+describe("送料と小計（計画書の期待値）", () => {
+  it.each([
+    ["o-a-1", 1800, 6600, 500, 1000, 1400, 9500],
+    ["o-a-2", 0, 4800, 500, 0, 1200, 6500],
+    ["o-b-1", 4500, 4500, 0, 800, 0, 5300],
+    ["o-c-1", 5600, 5600, 0, 0, 0, 5600],
+    ["o-d-1", 3800, 3800, 0, 1300, 0, 5100],
+    ["o-d-2", 7600, 7600, 0, 0, 0, 7600],
+    ["o-e-1", 0, 3200, 0, 0, 2400, 5600],
+  ])("%s", (id, ambient, goods, options, ambientFee, coolFee, subtotal) => {
+    const c = calcDestination(dest(id), PRICING);
+    expect([c.ambientGoods, c.goods, c.options, c.ambientFee, c.coolFee, c.subtotal]).toEqual([
+      ambient, goods, options, ambientFee, coolFee, subtotal,
+    ]);
+  });
+
+  it.each([
+    ["A", 16000],
+    ["B", 5300],
+    ["C", 5600],
+    ["D", 12700],
+    ["E", 5600],
+  ])("注文%sの合計", (code, total) => {
+    expect(orderTotal(order(code), PRICING)).toBe(total);
+  });
+
+  it("B は送料無料まであと500円", () => {
+    expect(calcDestination(dest("o-b-1"), PRICING).untilFree).toBe(500);
+  });
+
+  it("送料無料の判定は届け先ごと（注文全体の常温合計では判定しない）", () => {
+    expect(calcDestination(dest("o-d-1"), PRICING).ambientFee).toBe(1300);
+    expect(calcDestination(dest("o-d-2"), PRICING).ambientFee).toBe(0);
+  });
+
+  it("クールは常に有料、常温だけなら untilFree は出ない", () => {
+    expect(calcDestination(dest("o-e-1"), PRICING).untilFree).toBeNull();
+  });
+});
+
+describe("住所から地域", () => {
+  it("都道府県で決まる", () => {
+    expect(regionFromAddress("大阪府大阪市")).toBe("関西");
+    expect(regionFromAddress("三重県津市")).toBe("関西");
+    expect(regionFromAddress(" 北海道札幌市")).toBe("北海道");
+    expect(regionFromAddress("愛知県名古屋市")).toBe("東北・中部");
+    expect(regionFromAddress("どこか")).toBeNull();
+  });
+});
+
+describe("状態", () => {
+  it("届け先の状態を数える", () => {
+    expect(shipCounts(state.orders)).toEqual({ 受付: 1, 確認: 1, 梱包: 2, 発送: 3 });
+  });
+  it("次の状態", () => {
+    expect(nextShipStatus("受付")).toBe("確認");
+    expect(nextShipStatus("発送")).toBeNull();
+  });
+  it("状態を変えても元のデータは変わらない", () => {
+    const next = setShipStatus(state, "o-b-1", "確認");
+    expect(next.orders.find((o) => o.id === "o-b")!.destinations[0].status).toBe("確認");
+    expect(dest("o-b-1").status).toBe("受付");
+  });
+});
+
+describe("受注の登録", () => {
+  it("新しい注文者は台帳に入り、番号は F から", () => {
+    let n = 0;
+    const { state: next, order: o } = addOrder(
+      state,
+      {
+        channel: "電話",
+        receivedAt: "2026-07-15",
+        customerId: null,
+        newCustomer: { name: "新井 一", phone: "090", postal: "", address: "埼玉県" },
+        destinations: [
+          {
+            name: "新井 一", phone: "", postal: "", address: "埼玉県", region: "関東",
+            items: [{ productId: "jam", qty: 1 }, { productId: "juice", qty: 0 }],
+            options: { box: false, wrap: false, noshi: null }, deliveryDate: null, timeSlot: null,
+          },
+        ],
+        memo: "",
+      },
+      () => String(++n),
+    );
+    expect(o.code).toBe("F");
+    expect(o.destinations[0].items).toHaveLength(1);
+    expect(o.destinations[0].status).toBe("受付");
+    expect(next.customers).toHaveLength(state.customers.length + 1);
+    expect(next.orders[0].id).toBe(o.id);
+  });
+  it("番号", () => {
+    expect(codeFor(0)).toBe("A");
+    expect(codeFor(25)).toBe("Z");
+    expect(codeFor(26)).toBe("AA");
+  });
+});
+
+describe("発送リスト", () => {
+  it("遠い地域は早めに発送", () => {
+    expect(shipDateFor({ deliveryDate: "2026-08-05", region: "沖縄・離島" })).toBe("2026-08-02");
+    expect(shipDateFor({ deliveryDate: "2026-07-20", region: "関西" })).toBe("2026-07-19");
+    expect(shipDateFor({ deliveryDate: null, region: "関東" })).toBeNull();
+  });
+  it("発送済みは入らず、日付指定なしは最後", () => {
+    const g = shippingGroups(state);
+    expect(g.map((x) => x.shipDate)).toEqual(["2026-07-19", "2026-12-21", null]);
+    expect(g.flatMap((x) => x.rows).length).toBe(4);
+  });
+  it("常温とクールが混ざる届け先は荷物2個", () => {
+    expect(parcelsOf(dest("o-a-1")).map((p) => p.temp)).toEqual(["クール", "常温"]);
+  });
+  it("CSV は荷物1個につき1行", () => {
+    const rows = shippingGroups(state).flatMap((x) => x.rows);
+    const csv = shippingCsv(rows);
+    const lines = csv.trim().split("\r\n");
+    expect(lines).toHaveLength(1 + 5);
+    expect(lines[1]).toContain("A-1,クール,田中 一郎");
+    expect(lines[1]).toContain("化粧箱・のし（御中元・山田）");
+  });
+});
+
+describe("請求書", () => {
+  it("月ごと・注文者ごとにまとめ、税率ごとに分ける", () => {
+    const invs = buildInvoices(state, PRICING);
+    const a = invs.find((i) => i.key === "2026-07:c-yamada")!;
+    expect(a.total).toBe(16000);
+    // 商品 6,600+4,800 = 11,400 は8%、化粧箱500×2と送料 2,400+1,200 は10%
+    expect(a.byRate).toEqual([
+      { rate: 8, total: 11400, tax: 844 },
+      { rate: 10, total: 4600, tax: 418 },
+    ]);
+    expect(a.unshipped).toBe(2);
+    expect(invs.map((i) => i.month)).toEqual(["2026-07", "2026-07", "2026-07", "2026-06", "2026-06"]);
+  });
+  it("税込から消費税", () => {
+    expect(taxIncluded(1080, 8)).toBe(80);
+    expect(taxIncluded(1100, 10)).toBe(100);
+  });
+  it("住所がない注文者は、郵送先だけ注意（必須ではない）", () => {
+    const e = buildInvoices(state, PRICING).find((i) => i.customerId === "c-kato")!;
+    const checks = invoiceChecks(e, ISSUER);
+    expect(checks.filter((c) => !c.ok).map((c) => [c.label, c.required])).toEqual([["郵送先の住所", false]]);
+    expect(invoiceChecks(e, { ...ISSUER, registrationNo: "" }).find((c) => c.label.startsWith("登録番号"))!.ok).toBe(false);
+  });
+  it("請求の状態を変える", () => {
+    const next = setBilling(state, ["o-a"], "請求済み");
+    expect(buildInvoices(next, PRICING).find((i) => i.key === "2026-07:c-yamada")!.status).toBe("請求済み");
+  });
+});
+
+describe("顧客台帳", () => {
+  it("前年に買って今年まだの人", () => {
+    const rows = customerRows(state, PRICING, DEMO_YEAR);
+    expect(needsInvitation(rows).map((r) => r.customer.name).sort()).toEqual(["井上 正", "松本 和子"].sort());
+    expect(rows.find((r) => r.customer.id === "c-yamada")!.thisYear).toBe(16000);
+  });
+});

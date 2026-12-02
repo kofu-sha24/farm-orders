@@ -1,0 +1,94 @@
+@import "tailwindcss";
+
+/* 色はデザイン案（光風舎 ポートフォリオ ②）に合わせる。緑＝そろった・操作、赤茶＝足りない */
+:root {
+  --background: #f6f4ee;
+  --foreground: #1f2a1f;
+  --surface: #ffffff;
+  --line: #d9d5c7;
+  --track: #e6e2d3;
+  --muted: #5b6358;
+  --primary: #2f6b3a;
+  --primary-dark: #1d4526;
+  --on-primary: #ffffff;
+  --short: #b93c0b;
+  --short-bg: #fbe9df;
+  --short-ink: #7a2605;
+  --ok-bg: #e5f4e4;
+  --ok-ink: #1d4526;
+  --demo: #fff6d6;
+  --demo-line: #c9a400;
+  --demo-ink: #4d3c00;
+  --line-app: #06c755;
+  --line-app-ink: #073b1b;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --background: #141a15;
+    --foreground: #e6ebe4;
+    --surface: #1c241d;
+    --line: #34402f;
+    --track: #2c362b;
+    --muted: #a5b0a2;
+    --primary: #4f9a5c;
+    --primary-dark: #2f6b3a;
+    --on-primary: #ffffff;
+    --short: #e0703f;
+    --short-bg: #3d2116;
+    --short-ink: #ffc2a6;
+    --ok-bg: #1f3a24;
+    --ok-ink: #a9e0b4;
+    --demo: #3a3210;
+    --demo-line: #8a7400;
+    --demo-ink: #ffe9a3;
+    --line-app: #06c755;
+    --line-app-ink: #073b1b;
+  }
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-surface: var(--surface);
+  --color-line: var(--line);
+  --color-track: var(--track);
+  --color-muted: var(--muted);
+  --color-primary: var(--primary);
+  --color-primary-dark: var(--primary-dark);
+  --color-on-primary: var(--on-primary);
+  --color-short: var(--short);
+  --color-short-bg: var(--short-bg);
+  --color-short-ink: var(--short-ink);
+  --color-ok-bg: var(--ok-bg);
+  --color-ok-ink: var(--ok-ink);
+  --color-demo: var(--demo);
+  --color-demo-line: var(--demo-line);
+  --color-demo-ink: var(--demo-ink);
+  --color-line-app: var(--line-app);
+  --color-line-app-ink: var(--line-app-ink);
+  --font-sans: "Noto Sans JP", system-ui, sans-serif;
+}
+
+body {
+  background: var(--background);
+  color: var(--foreground);
+  line-height: 1.7;
+}
+
+input,
+select,
+textarea {
+  font-size: 16px; /* スマホで入力欄が勝手に拡大されないように */
+}
+
+/* 請求書を印刷するときは、白い紙に黒で出す */
+@media print {
+  :root {
+    --background: #ffffff;
+    --foreground: #000000;
+    --surface: #ffffff;
+    --line: #999999;
+    --muted: #333333;
+  }
+}

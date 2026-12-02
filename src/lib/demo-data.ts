@@ -1,0 +1,274 @@
+import type { Customer, Destination, GiftOptions, Issuer, Order, OrdersState, Pricing, Product } from "./types";
+
+/**
+ * デモ用の架空データ。農園・人・住所・電話番号・価格・送料はすべて架空の想定で、
+ * 実在の農家や運送会社の料金表ではない。
+ * 繁忙期シフトのデモ（farm-shift）と同じ「やまなみ果樹園」という想定。
+ */
+
+export const FARM_NAME = "やまなみ果樹園";
+export const SITE_TITLE = "やまなみ果樹園 直販受注（デモ）";
+/** 「今年」「前年」を決めるための、デモの年 */
+export const DEMO_YEAR = 2026;
+
+export const ISSUER: Issuer = {
+  name: "やまなみ果樹園",
+  registrationNo: "T1234567890123",
+  address: "埼玉県秩父郡やまなみ町1-2-3（架空）",
+  phone: "0494-00-0000",
+  bank: "やまなみ信用金庫 本店 普通 1234567 ヤマナミカジュエン（架空）",
+};
+
+export const PRODUCTS: Product[] = [
+  { id: "momo-home", name: "桃 家庭用 2kg", temp: "クール", price: 3200, season: "7〜8月" },
+  { id: "momo-best", name: "桃 秀品 2kg", temp: "クール", price: 4800, season: "7〜8月" },
+  { id: "ichigo", name: "いちご 12粒", temp: "クール", price: 3600, season: "12〜5月" },
+  { id: "nashi", name: "梨 5kg", temp: "常温", price: 4500, season: "8〜10月" },
+  { id: "ringo", name: "りんご 5kg", temp: "常温", price: 3800, season: "10〜12月" },
+  { id: "jam", name: "桃ジャム 2本セット", temp: "常温", price: 1800, season: "通年" },
+  { id: "juice", name: "果実ジュース 3本セット", temp: "常温", price: 2400, season: "通年" },
+];
+
+export const PRICING: Pricing = {
+  freeShippingMin: 5000,
+  shipping: {
+    関東: { 常温: 800, クール: 1200 },
+    "東北・中部": { 常温: 900, クール: 1300 },
+    関西: { 常温: 1000, クール: 1400 },
+    "中国・四国": { 常温: 1100, クール: 1500 },
+    九州: { 常温: 1300, クール: 1700 },
+    北海道: { 常温: 1400, クール: 1800 },
+    "沖縄・離島": { 常温: 1800, クール: 2400 },
+  },
+  options: { box: 500, wrap: 200, noshi: 0 },
+};
+
+const NONE: GiftOptions = { box: false, wrap: false, noshi: null };
+
+function dest(d: Partial<Destination> & Pick<Destination, "id" | "name" | "address" | "region" | "items" | "status">): Destination {
+  return {
+    phone: "",
+    postal: "",
+    options: NONE,
+    deliveryDate: null,
+    timeSlot: null,
+    ...d,
+  };
+}
+
+const CUSTOMERS: Customer[] = [
+  {
+    id: "c-yamada",
+    name: "山田 花子",
+    phone: "090-0000-1111",
+    postal: "330-0000",
+    address: "埼玉県さいたま市浦和区高砂0-0-1",
+    note: "毎年、御中元を2か所へ。電話で注文",
+    history: [{ date: "2025-07-08", summary: "桃 秀品 2kg ×2（2か所へ）・化粧箱・のし", amount: 15500 }],
+  },
+  {
+    id: "c-takahashi",
+    name: "高橋 里奈",
+    phone: "090-0000-2222",
+    postal: "220-0000",
+    address: "神奈川県横浜市西区みなとみらい0-0-2",
+    note: "",
+    history: [],
+  },
+  {
+    id: "c-kimura",
+    name: "木村 浩二",
+    phone: "03-0000-3333",
+    postal: "160-0000",
+    address: "東京都新宿区西新宿0-0-3",
+    note: "FAXで注文。請求書は郵送",
+    history: [{ date: "2025-11-02", summary: "りんご 5kg ×1", amount: 4600 }],
+  },
+  {
+    id: "c-sato",
+    name: "佐藤 健",
+    phone: "090-0000-4444",
+    postal: "300-0000",
+    address: "茨城県つくば市竹園0-0-4",
+    note: "",
+    history: [{ date: "2025-12-05", summary: "りんご 5kg ×3（2か所へ）・のし", amount: 13900 }],
+  },
+  {
+    id: "c-kato",
+    name: "加藤 恵",
+    phone: "090-0000-5555",
+    postal: "",
+    address: "",
+    note: "LINEで注文。住所は未確認",
+    history: [],
+  },
+  {
+    id: "c-matsumoto",
+    name: "松本 和子",
+    phone: "048-000-6666",
+    postal: "360-0000",
+    address: "埼玉県熊谷市本町0-0-6",
+    note: "直売所で名前を書いてくれた人",
+    history: [{ date: "2025-09-14", summary: "梨 5kg ×2", amount: 9800 }],
+  },
+  {
+    id: "c-inoue",
+    name: "井上 正",
+    phone: "090-0000-7777",
+    postal: "260-0000",
+    address: "千葉県千葉市中央区中央0-0-7",
+    note: "",
+    history: [
+      { date: "2025-07-20", summary: "桃 家庭用 2kg ×1", amount: 4400 },
+      { date: "2025-10-30", summary: "りんご 5kg ×1・果実ジュース ×1", amount: 6200 },
+    ],
+  },
+];
+
+const ORDERS: Order[] = [
+  {
+    id: "o-a",
+    code: "A",
+    channel: "電話",
+    receivedAt: "2026-07-06",
+    customerId: "c-yamada",
+    billing: "未請求",
+    memo: "お世話になった2か所へ。昨年と同じく化粧箱で",
+    destinations: [
+      dest({
+        id: "o-a-1",
+        name: "田中 一郎",
+        phone: "06-0000-0001",
+        postal: "530-0000",
+        address: "大阪府大阪市北区梅田0-0-1",
+        region: "関西",
+        items: [
+          { productId: "momo-best", qty: 1 },
+          { productId: "jam", qty: 1 },
+        ],
+        options: { box: true, wrap: false, noshi: { omote: "御中元", name: "山田" } },
+        deliveryDate: "2026-07-20",
+        timeSlot: "午前中",
+        status: "梱包",
+      }),
+      dest({
+        id: "o-a-2",
+        name: "鈴木 美咲",
+        phone: "03-0000-0002",
+        postal: "150-0000",
+        address: "東京都渋谷区神宮前0-0-2",
+        region: "関東",
+        items: [{ productId: "momo-best", qty: 1 }],
+        options: { box: true, wrap: false, noshi: { omote: "御中元", name: "山田" } },
+        status: "確認",
+      }),
+    ],
+  },
+  {
+    id: "o-b",
+    code: "B",
+    channel: "LINE",
+    receivedAt: "2026-07-09",
+    customerId: "c-takahashi",
+    billing: "未請求",
+    memo: "自宅用。梨が始まったら送ってほしい",
+    destinations: [
+      dest({
+        id: "o-b-1",
+        name: "高橋 里奈",
+        phone: "090-0000-2222",
+        postal: "220-0000",
+        address: "神奈川県横浜市西区みなとみらい0-0-2",
+        region: "関東",
+        items: [{ productId: "nashi", qty: 1 }],
+        status: "受付",
+      }),
+    ],
+  },
+  {
+    id: "o-c",
+    code: "C",
+    channel: "FAX",
+    receivedAt: "2026-06-24",
+    customerId: "c-kimura",
+    billing: "請求済み",
+    memo: "",
+    destinations: [
+      dest({
+        id: "o-c-1",
+        name: "伊藤 誠",
+        phone: "011-000-0003",
+        postal: "060-0000",
+        address: "北海道札幌市中央区北一条0-0-3",
+        region: "北海道",
+        items: [
+          { productId: "ringo", qty: 1 },
+          { productId: "jam", qty: 1 },
+        ],
+        status: "発送",
+      }),
+    ],
+  },
+  {
+    id: "o-d",
+    code: "D",
+    channel: "フォーム",
+    receivedAt: "2026-06-18",
+    customerId: "c-sato",
+    billing: "入金済み",
+    memo: "",
+    destinations: [
+      dest({
+        id: "o-d-1",
+        name: "中村 優",
+        phone: "092-000-0004",
+        postal: "810-0000",
+        address: "福岡県福岡市中央区天神0-0-4",
+        region: "九州",
+        items: [{ productId: "ringo", qty: 1 }],
+        options: { box: false, wrap: false, noshi: { omote: "御歳暮", name: "佐藤" } },
+        status: "発送",
+      }),
+      dest({
+        id: "o-d-2",
+        name: "小林 拓也",
+        phone: "075-000-0005",
+        postal: "600-0000",
+        address: "京都府京都市下京区四条通0-0-5",
+        region: "関西",
+        items: [{ productId: "ringo", qty: 2 }],
+        options: { box: false, wrap: false, noshi: { omote: "御歳暮", name: "佐藤" } },
+        deliveryDate: "2026-12-22",
+        timeSlot: "14〜16時",
+        status: "梱包",
+      }),
+    ],
+  },
+  {
+    id: "o-e",
+    code: "E",
+    channel: "LINE",
+    receivedAt: "2026-07-03",
+    customerId: "c-kato",
+    billing: "請求済み",
+    memo: "",
+    destinations: [
+      dest({
+        id: "o-e-1",
+        name: "渡辺 彩",
+        phone: "098-000-0006",
+        postal: "900-0000",
+        address: "沖縄県那覇市久茂地0-0-6",
+        region: "沖縄・離島",
+        items: [{ productId: "momo-home", qty: 1 }],
+        deliveryDate: "2026-08-05",
+        timeSlot: "18〜20時",
+        status: "発送",
+      }),
+    ],
+  },
+];
+
+export function createDemoState(): OrdersState {
+  return structuredClone({ version: 1, orders: ORDERS, customers: CUSTOMERS, nextCode: ORDERS.length });
+}

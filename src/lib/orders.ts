@@ -1,0 +1,479 @@
+import { addDays } from "./dates";
+import { PRODUCTS } from "./demo-data";
+import type {
+  BillStatus,
+  Customer,
+  Destination,
+  Issuer,
+  Order,
+  OrdersState,
+  Pricing,
+  Product,
+  Region,
+  ShipStatus,
+  Temp,
+} from "./types";
+import { SHIP_STATUSES } from "./types";
+
+/**
+ * 料金・状態・CSV・請求書などの計算。画面から切り離して、テストで確かめている。
+ */
+
+export function productOf(id: string): Product {
+  const p = PRODUCTS.find((x) => x.id === id);
+  if (!p) throw new Error(`商品が見つかりません: ${id}`);
+  return p;
+}
+
+export function yen(n: number): string {
+  return `${n.toLocaleString("ja-JP")}円`;
+}
+
+// ───────── 料金 ─────────
+
+export type DestCalc = {
+  goods: number; // 商品金額
+  ambientGoods: number; // 常温商品の合計（送料無料の判定に使う）
+  coolGoods: number;
+  options: number;
+  ambientFee: number;
+  coolFee: number;
+  subtotal: number;
+  /** 常温の送料無料まであと何円か。常温商品がない・すでに無料なら null */
+  untilFree: number | null;
+};
+
+/**
+ * 届け先1か所の金額。
+ * - 常温商品の合計が基準額以上なら常温の送料は無料。未満なら地域別の常温送料
+ * - クール商品があれば、金額に関わらず地域別のクール送料
+ * - 送料無料の判定は商品金額だけで行う（オプション・送料は含めない）
+ */
+export function calcDestination(d: Pick<Destination, "items" | "options" | "region">, pricing: Pricing): DestCalc {
+  let ambientGoods = 0;
+  let coolGoods = 0;
+  for (const it of d.items) {
+    if (it.qty <= 0) continue;
+    const p = productOf(it.productId);
+    if (p.temp === "常温") ambientGoods += p.price * it.qty;
+    else coolGoods += p.price * it.qty;
+  }
+  const goods = ambientGoods + coolGoods;
+  const options =
+    (d.options.box ? pricing.options.box : 0) +
+    (d.options.wrap ? pricing.options.wrap : 0) +
+    (d.options.noshi ? pricing.options.noshi : 0);
+  const fees = pricing.shipping[d.region];
+  const ambientFree = ambientGoods >= pricing.freeShippingMin;
+  const ambientFee = ambientGoods > 0 && !ambientFree ? fees.常温 : 0;
+  const coolFee = coolGoods > 0 ? fees.クール : 0;
+  return {
+    goods,
+    ambientGoods,
+    coolGoods,
+    options,
+    ambientFee,
+    coolFee,
+    subtotal: goods + options + ambientFee + coolFee,
+    untilFree: ambientGoods > 0 && !ambientFree ? pricing.freeShippingMin - ambientGoods : null,
+  };
+}
+
+export function orderTotal(order: Pick<Order, "destinations">, pricing: Pricing): number {
+  return order.destinations.reduce((sum, d) => sum + calcDestination(d, pricing).subtotal, 0);
+}
+
+/** 住所の都道府県から、送料の地域を決める。離島は自動で判定できないので、画面で選び直す */
+const PREF_REGION: [string[], Region][] = [
+  [["北海道"], "北海道"],
+  [["沖縄県"], "沖縄・離島"],
+  [["茨城県", "栃木県", "群馬県", "埼玉県", "千葉県", "東京都", "神奈川県"], "関東"],
+  [
+    [
+      "青森県", "岩手県", "宮城県", "秋田県", "山形県", "福島県",
+      "新潟県", "富山県", "石川県", "福井県", "山梨県", "長野県", "岐阜県", "静岡県", "愛知県",
+    ],
+    "東北・中部",
+  ],
+  [["三重県", "滋賀県", "京都府", "大阪府", "兵庫県", "奈良県", "和歌山県"], "関西"],
+  [
+    ["鳥取県", "島根県", "岡山県", "広島県", "山口県", "徳島県", "香川県", "愛媛県", "高知県"],
+    "中国・四国",
+  ],
+  [["福岡県", "佐賀県", "長崎県", "熊本県", "大分県", "宮崎県", "鹿児島県"], "九州"],
+];
+
+export function regionFromAddress(address: string): Region | null {
+  const a = address.trim();
+  for (const [prefs, region] of PREF_REGION) {
+    if (prefs.some((p) => a.startsWith(p))) return region;
+  }
+  return null;
+}
+
+// ───────── 状態 ─────────
+
+export function nextShipStatus(s: ShipStatus): ShipStatus | null {
+  const i = SHIP_STATUSES.indexOf(s);
+  return i < SHIP_STATUSES.length - 1 ? SHIP_STATUSES[i + 1] : null;
+}
+
+export function shipCounts(orders: Order[]): Record<ShipStatus, number> {
+  const c = { 受付: 0, 確認: 0, 梱包: 0, 発送: 0 } as Record<ShipStatus, number>;
+  for (const o of orders) for (const d of o.destinations) c[d.status]++;
+  return c;
+}
+
+export function billCounts(orders: Order[]): Record<BillStatus, number> {
+  const c = { 未請求: 0, 請求済み: 0, 入金済み: 0 } as Record<BillStatus, number>;
+  for (const o of orders) c[o.billing]++;
+  return c;
+}
+
+/** 注文の中でいちばん遅れている届け先の状態（一覧の並び・表示用） */
+export function slowestStatus(order: Order): ShipStatus {
+  let min = SHIP_STATUSES.length - 1;
+  for (const d of order.destinations) min = Math.min(min, SHIP_STATUSES.indexOf(d.status));
+  return SHIP_STATUSES[min];
+}
+
+export function setShipStatus(s: OrdersState, destId: string, status: ShipStatus): OrdersState {
+  return {
+    ...s,
+    orders: s.orders.map((o) => ({
+      ...o,
+      destinations: o.destinations.map((d) => (d.id === destId ? { ...d, status } : d)),
+    })),
+  };
+}
+
+export function setBilling(s: OrdersState, orderIds: string[], billing: BillStatus): OrdersState {
+  return { ...s, orders: s.orders.map((o) => (orderIds.includes(o.id) ? { ...o, billing } : o)) };
+}
+
+export function removeOrder(s: OrdersState, orderId: string): OrdersState {
+  return { ...s, orders: s.orders.filter((o) => o.id !== orderId) };
+}
+
+/** 0→A, 25→Z, 26→AA */
+export function codeFor(n: number): string {
+  let s = "";
+  let x = n;
+  do {
+    s = String.fromCharCode(65 + (x % 26)) + s;
+    x = Math.floor(x / 26) - 1;
+  } while (x >= 0);
+  return s;
+}
+
+export type NewCustomer = Omit<Customer, "id" | "history" | "note">;
+
+/**
+ * 新しい注文を登録する。customerId が無ければ、注文者を顧客台帳に新しく足す。
+ * 届け先は「受付」、請求は「未請求」から始まる。
+ */
+export function addOrder(
+  s: OrdersState,
+  input: {
+    channel: Order["channel"];
+    receivedAt: string;
+    customerId: string | null;
+    newCustomer: NewCustomer | null;
+    destinations: Omit<Destination, "id" | "status">[];
+    memo: string;
+  },
+  makeId: () => string,
+): { state: OrdersState; order: Order } {
+  let customers = s.customers;
+  let customerId = input.customerId;
+  if (!customerId) {
+    if (!input.newCustomer) throw new Error("注文者がありません");
+    customerId = `c-${makeId()}`;
+    customers = [...customers, { id: customerId, ...input.newCustomer, note: "", history: [] }];
+  }
+  const orderId = `o-${makeId()}`;
+  const order: Order = {
+    id: orderId,
+    code: codeFor(s.nextCode),
+    channel: input.channel,
+    receivedAt: input.receivedAt,
+    customerId,
+    billing: "未請求",
+    memo: input.memo,
+    destinations: input.destinations.map((d, i) => ({
+      ...d,
+      items: d.items.filter((it) => it.qty > 0),
+      id: `${orderId}-${i + 1}`,
+      status: "受付",
+    })),
+  };
+  return { state: { ...s, customers, orders: [order, ...s.orders], nextCode: s.nextCode + 1 }, order };
+}
+
+// ───────── 発送リスト ─────────
+
+/** 配達希望日から逆算した発送日。遠い地域は早めに出す（日数は想定） */
+const LEAD_DAYS: Record<Region, number> = {
+  関東: 1,
+  "東北・中部": 1,
+  関西: 1,
+  "中国・四国": 1,
+  九州: 2,
+  北海道: 2,
+  "沖縄・離島": 3,
+};
+
+export function shipDateFor(d: Pick<Destination, "deliveryDate" | "region">): string | null {
+  return d.deliveryDate ? addDays(d.deliveryDate, -LEAD_DAYS[d.region]) : null;
+}
+
+/** 1つの届け先で、常温とクールが混ざっていれば、荷物は2個（送り状も2枚）になる */
+export function parcelsOf(d: Destination): { temp: Temp; items: { product: Product; qty: number }[] }[] {
+  const by: Record<Temp, { product: Product; qty: number }[]> = { 常温: [], クール: [] };
+  for (const it of d.items) {
+    if (it.qty <= 0) continue;
+    const p = productOf(it.productId);
+    by[p.temp].push({ product: p, qty: it.qty });
+  }
+  return (["クール", "常温"] as Temp[]).filter((t) => by[t].length > 0).map((t) => ({ temp: t, items: by[t] }));
+}
+
+export function optionLabels(d: Destination): string[] {
+  const out: string[] = [];
+  if (d.options.box) out.push("化粧箱");
+  if (d.options.wrap) out.push("包装紙");
+  if (d.options.noshi) out.push(`のし（${d.options.noshi.omote}${d.options.noshi.name ? `・${d.options.noshi.name}` : ""}）`);
+  return out;
+}
+
+export type ShipRow = { order: Order; dest: Destination; customer: Customer | undefined; shipDate: string | null };
+
+/** まだ発送していない届け先を、発送日ごとにまとめる（日付指定なしは最後） */
+export function shippingGroups(s: OrdersState): { shipDate: string | null; rows: ShipRow[] }[] {
+  const rows: ShipRow[] = [];
+  for (const o of s.orders) {
+    for (const d of o.destinations) {
+      if (d.status === "発送") continue;
+      rows.push({ order: o, dest: d, customer: s.customers.find((c) => c.id === o.customerId), shipDate: shipDateFor(d) });
+    }
+  }
+  const keys = [...new Set(rows.map((r) => r.shipDate))].sort((a, b) =>
+    a === null ? 1 : b === null ? -1 : a.localeCompare(b),
+  );
+  return keys.map((k) => ({ shipDate: k, rows: rows.filter((r) => r.shipDate === k) }));
+}
+
+function csvCell(v: string | number): string {
+  const s = String(v);
+  return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+}
+
+export const SHIP_CSV_HEADER = [
+  "注文番号",
+  "温度帯",
+  "お届け先名",
+  "お届け先郵便番号",
+  "お届け先住所",
+  "お届け先電話",
+  "ご依頼主名",
+  "ご依頼主電話",
+  "品名",
+  "配達希望日",
+  "時間帯",
+  "記事（化粧箱・のし）",
+];
+
+/**
+ * 送り状用の宛名データ。荷物1個につき1行（常温とクールが混ざる届け先は2行）。
+ * 列は汎用の形。運送会社ごとの取り込み形式に合わせる部分は要確認。
+ */
+export function shippingCsv(rows: ShipRow[]): string {
+  const lines = [SHIP_CSV_HEADER.join(",")];
+  for (const { order, dest, customer } of rows) {
+    for (const parcel of parcelsOf(dest)) {
+      lines.push(
+        [
+          `${order.code}-${dest.id.split("-").pop()}`,
+          parcel.temp,
+          dest.name,
+          dest.postal,
+          dest.address,
+          dest.phone,
+          customer?.name ?? "",
+          customer?.phone ?? "",
+          parcel.items.map((x) => `${x.product.name}×${x.qty}`).join("・"),
+          dest.deliveryDate ?? "",
+          dest.timeSlot ?? "",
+          optionLabels(dest).join("・"),
+        ]
+          .map(csvCell)
+          .join(","),
+      );
+    }
+  }
+  return lines.join("\r\n") + "\r\n";
+}
+
+// ───────── 請求書 ─────────
+
+/** 消費税率（想定）。果物・食品は軽減税率8%、化粧箱などのオプションと送料は10% */
+export const TAX_REDUCED = 8;
+export const TAX_STANDARD = 10;
+
+export type InvoiceLine = {
+  date: string;
+  label: string;
+  qty: number;
+  unit: number;
+  amount: number;
+  rate: 8 | 10;
+};
+
+export type Invoice = {
+  key: string; // "YYYY-MM:customerId"
+  month: string;
+  customer: Customer | undefined;
+  customerId: string;
+  orders: Order[];
+  lines: InvoiceLine[];
+  byRate: { rate: 8 | 10; total: number; tax: number }[];
+  total: number;
+  status: BillStatus | "一部入金";
+  unshipped: number; // まだ発送していない届け先の数
+};
+
+/** 税込の合計から、含まれる消費税を出す（1円未満切り捨て） */
+export function taxIncluded(total: number, rate: number): number {
+  return Math.floor((total * rate) / (100 + rate));
+}
+
+export function invoiceLines(order: Order, pricing: Pricing): InvoiceLine[] {
+  const lines: InvoiceLine[] = [];
+  for (const d of order.destinations) {
+    const to = `（${d.name}様へ）`;
+    for (const it of d.items) {
+      if (it.qty <= 0) continue;
+      const p = productOf(it.productId);
+      lines.push({ date: order.receivedAt, label: `${p.name}${to}`, qty: it.qty, unit: p.price, amount: p.price * it.qty, rate: 8 });
+    }
+    const c = calcDestination(d, pricing);
+    if (d.options.box) lines.push({ date: order.receivedAt, label: `化粧箱${to}`, qty: 1, unit: pricing.options.box, amount: pricing.options.box, rate: 10 });
+    if (d.options.wrap) lines.push({ date: order.receivedAt, label: `包装紙${to}`, qty: 1, unit: pricing.options.wrap, amount: pricing.options.wrap, rate: 10 });
+    if (d.options.noshi && pricing.options.noshi > 0)
+      lines.push({ date: order.receivedAt, label: `のし${to}`, qty: 1, unit: pricing.options.noshi, amount: pricing.options.noshi, rate: 10 });
+    const fee = c.ambientFee + c.coolFee;
+    if (fee > 0) {
+      const kinds = [c.ambientFee > 0 ? "常温" : "", c.coolFee > 0 ? "クール" : ""].filter(Boolean).join("・");
+      lines.push({ date: order.receivedAt, label: `送料 ${kinds}・${d.region}${to}`, qty: 1, unit: fee, amount: fee, rate: 10 });
+    }
+  }
+  return lines;
+}
+
+/** 月締め: 受付日の月ごと・注文者ごとに、1枚の請求書にまとめる */
+export function buildInvoices(s: OrdersState, pricing: Pricing): Invoice[] {
+  const groups = new Map<string, Order[]>();
+  for (const o of s.orders) {
+    const key = `${o.receivedAt.slice(0, 7)}:${o.customerId}`;
+    groups.set(key, [...(groups.get(key) ?? []), o]);
+  }
+  const out: Invoice[] = [];
+  for (const [key, orders] of groups) {
+    const [month, customerId] = key.split(":");
+    orders.sort((a, b) => a.receivedAt.localeCompare(b.receivedAt));
+    const lines = orders.flatMap((o) => invoiceLines(o, pricing));
+    const byRate = ([8, 10] as const)
+      .map((rate) => {
+        const total = lines.filter((l) => l.rate === rate).reduce((n, l) => n + l.amount, 0);
+        return { rate, total, tax: taxIncluded(total, rate) };
+      })
+      .filter((r) => r.total > 0);
+    const statuses = new Set(orders.map((o) => o.billing));
+    const status: Invoice["status"] =
+      statuses.size === 1 ? orders[0].billing : statuses.has("入金済み") ? "一部入金" : statuses.has("未請求") ? "未請求" : "請求済み";
+    out.push({
+      key,
+      month,
+      customerId,
+      customer: s.customers.find((c) => c.id === customerId),
+      orders,
+      lines,
+      byRate,
+      total: lines.reduce((n, l) => n + l.amount, 0),
+      status,
+      unshipped: orders.reduce((n, o) => n + o.destinations.filter((d) => d.status !== "発送").length, 0),
+    });
+  }
+  return out.sort((a, b) => b.month.localeCompare(a.month) || (a.customer?.name ?? "").localeCompare(b.customer?.name ?? "", "ja"));
+}
+
+export type Check = { label: string; ok: boolean; hint?: string; required: boolean };
+
+/**
+ * 請求書の記載事項のチェック（適格請求書の記載事項をもとにした想定）。
+ * インボイス対応の範囲は事業者ごとに違うので、実際の対応はヒアリングで確認する。
+ */
+export function invoiceChecks(inv: Invoice, issuer: Issuer): Check[] {
+  return [
+    { label: "発行者の名前", ok: issuer.name.trim() !== "", required: true },
+    {
+      label: "登録番号（T＋13けた）",
+      ok: /^T\d{13}$/.test(issuer.registrationNo),
+      hint: "免税事業者のときは、適格請求書ではない請求書になります",
+      required: true,
+    },
+    { label: "取引の年月日", ok: inv.lines.every((l) => /^\d{4}-\d{2}-\d{2}$/.test(l.date)), required: true },
+    { label: "取引の内容（軽減税率の対象がわかる）", ok: inv.lines.length > 0, required: true },
+    { label: "税率ごとの合計と消費税額", ok: inv.byRate.length > 0, required: true },
+    { label: "宛名（注文者の名前）", ok: (inv.customer?.name ?? "").trim() !== "", required: true },
+    {
+      label: "郵送先の住所",
+      ok: (inv.customer?.address ?? "").trim() !== "",
+      hint: "郵送しないで、LINEやメールで送るなら空でもかまいません",
+      required: false,
+    },
+  ];
+}
+
+// ───────── 顧客台帳 ─────────
+
+export type CustomerRow = {
+  customer: Customer;
+  orders: Order[];
+  thisYear: number; // 今年の注文金額
+  lastYear: number; // 前年の購入金額
+  lastDate: string | null;
+};
+
+export function customerRows(s: OrdersState, pricing: Pricing, year: number): CustomerRow[] {
+  return s.customers
+    .map((customer) => {
+      const orders = s.orders
+        .filter((o) => o.customerId === customer.id)
+        .sort((a, b) => b.receivedAt.localeCompare(a.receivedAt));
+      const thisYear = orders.filter((o) => o.receivedAt.startsWith(String(year))).reduce((n, o) => n + orderTotal(o, pricing), 0);
+      const lastYear =
+        customer.history.filter((h) => h.date.startsWith(String(year - 1))).reduce((n, h) => n + h.amount, 0) +
+        orders.filter((o) => o.receivedAt.startsWith(String(year - 1))).reduce((n, o) => n + orderTotal(o, pricing), 0);
+      const dates = [...orders.map((o) => o.receivedAt), ...customer.history.map((h) => h.date)].sort();
+      return { customer, orders, thisYear, lastYear, lastDate: dates.at(-1) ?? null };
+    })
+    .sort((a, b) => (b.lastDate ?? "").localeCompare(a.lastDate ?? ""));
+}
+
+/** 前年に買ってくれて、今年はまだ注文がない人（案内を送る相手） */
+export function needsInvitation(rows: CustomerRow[]): CustomerRow[] {
+  return rows.filter((r) => r.lastYear > 0 && r.thisYear === 0);
+}
+
+export function invitationMessage(name: string, farm: string, freeShippingMin: number): string {
+  return [
+    `${name}様`,
+    "",
+    `昨年は${farm}の果物をご注文いただき、ありがとうございました。`,
+    "今年も収穫が始まりました。ご注文はこのメッセージへの返信か、お電話・FAXでどうぞ。",
+    `常温の商品は、1か所あたり${freeShippingMin.toLocaleString("ja-JP")}円以上で送料無料です。`,
+    "",
+    farm,
+  ].join("\n");
+}
