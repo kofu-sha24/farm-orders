@@ -5,13 +5,15 @@ import { useState } from "react";
 import { deliveryText } from "@/components/OrderCard";
 import { btn, Card, Notice, StatusChip } from "@/components/ui";
 import { formatLong } from "@/lib/dates";
-import { nextShipStatus, parcelsOf, setShipStatus, shippingCsv, shippingGroups } from "@/lib/orders";
+import { PRICING } from "@/lib/demo-data";
+import { ACTION_LABEL, nextStatus, notReadyRows, parcelsOf, setShipStatus, shippingCsv, shippingGroups } from "@/lib/orders";
 import { useOrders } from "@/lib/store";
 
 export default function ShippingPage() {
   const [state, update] = useOrders();
   const groups = shippingGroups(state);
   const allRows = groups.flatMap((g) => g.rows);
+  const waiting = notReadyRows(state);
   // チェックを外した届け先だけ覚える（新しい届け先は最初から選ばれている）
   const [unchecked, setUnchecked] = useState<Set<string>>(new Set());
   const [message, setMessage] = useState("");
@@ -34,7 +36,7 @@ export default function ShippingPage() {
 
   function download() {
     // Excel で文字化けしないよう、先頭に BOM を付ける
-    const blob = new Blob(["﻿" + shippingCsv(selected)], { type: "text/csv;charset=utf-8" });
+    const blob = new Blob(["﻿" + shippingCsv(selected, PRICING)], { type: "text/csv;charset=utf-8" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
@@ -46,8 +48,8 @@ export default function ShippingPage() {
 
   function markShipped() {
     const ids = selected.map((r) => r.dest.id);
-    update((s) => ids.reduce((acc, id) => setShipStatus(acc, id, "発送"), s));
-    setMessage(`${ids.length}か所を「発送」にしました。`);
+    update((s) => ids.reduce((acc, id) => setShipStatus(acc, id, "発送済み"), s));
+    setMessage(`${ids.length}か所を「発送済み」にしました。`);
   }
 
   return (
@@ -55,7 +57,7 @@ export default function ShippingPage() {
       <div>
         <h1 className="text-xl font-bold">発送リスト</h1>
         <p className="text-[15px] text-muted">
-          まだ発送していない届け先を、発送日ごとに並べています。発送日は、配達希望日から地域ごとの日数を引いた目安です（想定）。
+          梱包・発送してよい届け先（振込は入金済み、代引きは内容確認済み）を、発送日ごとに並べています。発送日は、配達希望日から地域ごとの日数を引いた目安です（想定）。
         </p>
       </div>
 
@@ -73,15 +75,15 @@ export default function ShippingPage() {
             送り状用の宛名データ（CSV）を出す
           </button>
           <button type="button" className={btn.sub} disabled={selected.length === 0} onClick={markShipped}>
-            選んだ届け先を「発送」にする
+            選んだ届け先を「発送済み」にする
           </button>
         </div>
         <p className="text-[13px] text-muted">
-          クールと常温が混ざる届け先は、荷物2個（2行）で出します。列の並びは汎用の形で、運送会社の取り込み形式に合わせる部分は要確認です。
+          クールと常温が混ざる届け先は、荷物2個（2行）で出します。代引きの届け先は「代引き金額」の列に金額が入ります。列の並びは汎用の形で、運送会社の取り込み形式に合わせる部分は要確認です。
         </p>
       </Card>
 
-      {groups.length === 0 && <p className="text-muted">発送待ちの届け先はありません。</p>}
+      {groups.length === 0 && <p className="text-muted">いま梱包・発送できる届け先はありません。</p>}
 
       {groups.map((g) => (
         <section key={g.shipDate ?? "none"} className="flex flex-col gap-2">
@@ -91,7 +93,7 @@ export default function ShippingPage() {
           </h2>
           <ul className="flex flex-col gap-2">
             {g.rows.map(({ order, dest, customer }) => {
-              const next = nextShipStatus(dest.status);
+              const next = nextStatus(order.payment, dest.status);
               const checked = !unchecked.has(dest.id);
               return (
                 <li key={dest.id} className={`flex gap-3 rounded-xl border bg-surface p-3 ${checked ? "border-primary" : "border-line"}`}>
@@ -106,6 +108,7 @@ export default function ShippingPage() {
                     <div className="flex flex-wrap items-center gap-2">
                       <StatusChip status={dest.status} />
                       <b>{dest.name}様</b>
+                      {order.payment === "代引き" && <span className="rounded bg-short-bg px-1.5 text-[13px] font-bold text-short-ink">代引き</span>}
                       <span className="text-sm text-muted">
                         {dest.region}・
                         <Link href={`/admin/orders/${order.id}`} className="underline">
@@ -142,7 +145,7 @@ export default function ShippingPage() {
                         onClick={() => update((s) => setShipStatus(s, dest.id, next))}
                         className="self-start rounded-md border border-primary px-3 py-1 text-sm font-bold text-primary hover:bg-ok-bg"
                       >
-                        「{next}」にする
+                        {ACTION_LABEL[next]} →「{next}」へ
                       </button>
                     )}
                   </div>
@@ -152,6 +155,26 @@ export default function ShippingPage() {
           </ul>
         </section>
       ))}
+      {waiting.length > 0 && (
+        <section className="flex flex-col gap-2">
+          <h2 className="font-bold">
+            まだ梱包できない届け先
+            <span className="ml-2 text-sm font-normal text-muted">{waiting.length}か所</span>
+          </h2>
+          <p className="text-sm text-muted">入金の確認（振込）や、内容の確認がすんだら、上のリストに出てきます。</p>
+          <ul className="flex flex-col gap-2">
+            {waiting.map(({ order, dest }) => (
+              <li key={dest.id} className="flex flex-wrap items-center gap-2 rounded-xl border border-line bg-surface p-3">
+                <StatusChip status={dest.status} />
+                <b>{dest.name}様</b>
+                <Link href={`/admin/orders/${order.id}`} className="text-sm underline">
+                  注文{order.code}（{order.payment}）
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
     </>
   );
 }

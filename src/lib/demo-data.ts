@@ -17,16 +17,17 @@ export const ISSUER: Issuer = {
   address: "埼玉県秩父郡やまなみ町1-2-3（架空）",
   phone: "0494-00-0000",
   bank: "やまなみ信用金庫 本店 普通 1234567 ヤマナミカジュエン（架空）",
+  payDays: 7,
 };
 
 export const PRODUCTS: Product[] = [
-  { id: "momo-home", name: "桃 家庭用 2kg", temp: "クール", price: 3200, season: "7〜8月" },
-  { id: "momo-best", name: "桃 秀品 2kg", temp: "クール", price: 4800, season: "7〜8月" },
-  { id: "ichigo", name: "いちご 12粒", temp: "クール", price: 3600, season: "12〜5月" },
-  { id: "nashi", name: "梨 5kg", temp: "常温", price: 4500, season: "8〜10月" },
-  { id: "ringo", name: "りんご 5kg", temp: "常温", price: 3800, season: "10〜12月" },
-  { id: "jam", name: "桃ジャム 2本セット", temp: "常温", price: 1800, season: "通年" },
-  { id: "juice", name: "果実ジュース 3本セット", temp: "常温", price: 2400, season: "通年" },
+  { id: "momo-home", name: "桃 家庭用 2kg", temp: "クール", price: 3200, season: "7〜8月", shipWindow: "7月中旬〜8月上旬ごろ" },
+  { id: "momo-best", name: "桃 秀品 2kg", temp: "クール", price: 4800, season: "7〜8月", shipWindow: "7月中旬〜8月上旬ごろ" },
+  { id: "ichigo", name: "いちご 12粒", temp: "クール", price: 3600, season: "12〜5月", shipWindow: "12月下旬〜5月ごろ" },
+  { id: "nashi", name: "梨 5kg", temp: "常温", price: 4500, season: "8〜10月", shipWindow: "8月下旬〜10月ごろ" },
+  { id: "ringo", name: "りんご 5kg", temp: "常温", price: 3800, season: "10〜12月", shipWindow: "10月下旬〜12月ごろ" },
+  { id: "jam", name: "桃ジャム 2本セット", temp: "常温", price: 1800, season: "通年", shipWindow: "ご入金・ご注文の確認後3日以内" },
+  { id: "juice", name: "果実ジュース 3本セット", temp: "常温", price: 2400, season: "通年", shipWindow: "ご入金・ご注文の確認後3日以内" },
 ];
 
 export const PRICING: Pricing = {
@@ -41,6 +42,7 @@ export const PRICING: Pricing = {
     "沖縄・離島": { 常温: 1800, クール: 2400 },
   },
   options: { box: 500, wrap: 200, noshi: 0 },
+  codFee: 330,
 };
 
 const NONE: GiftOptions = { box: false, wrap: false, noshi: null };
@@ -139,7 +141,7 @@ const ORDERS: Order[] = [
     channel: "電話",
     receivedAt: "2026-07-06",
     customerId: "c-yamada",
-    billing: "未請求",
+    payment: "振込",
     memo: "お世話になった2か所へ。昨年と同じく化粧箱で",
     destinations: [
       dest({
@@ -156,7 +158,7 @@ const ORDERS: Order[] = [
         options: { box: true, wrap: false, noshi: { omote: "御中元", name: "山田" } },
         deliveryDate: "2026-07-20",
         timeSlot: "午前中",
-        status: "梱包",
+        status: "梱包済み",
       }),
       dest({
         id: "o-a-2",
@@ -167,7 +169,7 @@ const ORDERS: Order[] = [
         region: "関東",
         items: [{ productId: "momo-best", qty: 1 }],
         options: { box: true, wrap: false, noshi: { omote: "御中元", name: "山田" } },
-        status: "確認",
+        status: "入金済み",
       }),
     ],
   },
@@ -177,7 +179,7 @@ const ORDERS: Order[] = [
     channel: "LINE",
     receivedAt: "2026-07-09",
     customerId: "c-takahashi",
-    billing: "未請求",
+    payment: "振込",
     memo: "自宅用。梨が始まったら送ってほしい",
     destinations: [
       dest({
@@ -198,7 +200,7 @@ const ORDERS: Order[] = [
     channel: "FAX",
     receivedAt: "2026-06-24",
     customerId: "c-kimura",
-    billing: "請求済み",
+    payment: "振込",
     memo: "",
     destinations: [
       dest({
@@ -212,7 +214,7 @@ const ORDERS: Order[] = [
           { productId: "ringo", qty: 1 },
           { productId: "jam", qty: 1 },
         ],
-        status: "発送",
+        status: "発送済み",
       }),
     ],
   },
@@ -222,7 +224,7 @@ const ORDERS: Order[] = [
     channel: "フォーム",
     receivedAt: "2026-06-18",
     customerId: "c-sato",
-    billing: "入金済み",
+    payment: "振込",
     memo: "",
     destinations: [
       dest({
@@ -234,7 +236,7 @@ const ORDERS: Order[] = [
         region: "九州",
         items: [{ productId: "ringo", qty: 1 }],
         options: { box: false, wrap: false, noshi: { omote: "御歳暮", name: "佐藤" } },
-        status: "発送",
+        status: "発送済み",
       }),
       dest({
         id: "o-d-2",
@@ -247,7 +249,7 @@ const ORDERS: Order[] = [
         options: { box: false, wrap: false, noshi: { omote: "御歳暮", name: "佐藤" } },
         deliveryDate: "2026-12-22",
         timeSlot: "14〜16時",
-        status: "梱包",
+        status: "梱包済み",
       }),
     ],
   },
@@ -257,7 +259,7 @@ const ORDERS: Order[] = [
     channel: "LINE",
     receivedAt: "2026-07-03",
     customerId: "c-kato",
-    billing: "請求済み",
+    payment: "振込",
     memo: "",
     destinations: [
       dest({
@@ -270,24 +272,50 @@ const ORDERS: Order[] = [
         items: [{ productId: "momo-home", qty: 1 }],
         deliveryDate: "2026-08-05",
         timeSlot: "18〜20時",
-        status: "発送",
+        status: "入金待ち",
+      }),
+    ],
+  },
+  {
+    id: "o-f",
+    code: "F",
+    channel: "電話",
+    receivedAt: "2026-07-10",
+    customerId: "c-kimura",
+    payment: "代引き",
+    memo: "自宅用。代引きで",
+    destinations: [
+      dest({
+        id: "o-f-1",
+        name: "木村 浩二",
+        phone: "03-0000-3333",
+        postal: "160-0000",
+        address: "東京都新宿区西新宿0-0-3",
+        region: "関東",
+        items: [
+          { productId: "jam", qty: 1 },
+          { productId: "juice", qty: 1 },
+        ],
+        status: "発送済み",
       }),
     ],
   },
 ];
 
 export function createDemoState(): OrdersState {
-  return structuredClone({ version: 1, orders: ORDERS, customers: CUSTOMERS, nextCode: ORDERS.length });
+  return structuredClone({ version: 2, orders: ORDERS, customers: CUSTOMERS, nextCode: ORDERS.length });
 }
 
 /**
  * 前の版で保存されたデータを、今の版に合わせる。
- * よみがなを足す前に保存したブラウザでは、デモのお客さんによみがなが無いので、ここで補う。
+ * - 版1（支払い方法がなく、後払いの流れだった）: 状態の意味が変わったので、デモを最初の状態に戻す
+ * - よみがなを足す前に保存したデータでは、デモのお客さんのよみがなを補う
  */
-export function upgradeState(s: OrdersState): OrdersState {
+export function upgradeState(s: { version?: number } & Partial<Omit<OrdersState, "version">>): OrdersState {
+  if (s.version !== 2 || !s.orders || !s.customers) return createDemoState();
   const demo = new Map(CUSTOMERS.map((c) => [c.id, c]));
   return {
-    ...s,
+    ...(s as OrdersState),
     customers: s.customers.map((c) => (c.kana || !demo.get(c.id)?.kana ? c : { ...c, kana: demo.get(c.id)!.kana })),
   };
 }

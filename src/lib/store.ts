@@ -29,8 +29,8 @@ function load(): OrdersState {
   let value: OrdersState | null = null;
   if (raw) {
     try {
-      const parsed = JSON.parse(raw) as OrdersState;
-      if (parsed?.version === 1) value = upgradeState(parsed);
+      const parsed = JSON.parse(raw) as { version?: number } & Partial<OrdersState>;
+      if (parsed && typeof parsed === "object") value = upgradeState(parsed);
     } catch {
       value = null;
     }

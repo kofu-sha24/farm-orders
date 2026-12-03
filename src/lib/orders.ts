@@ -1,19 +1,19 @@
 import { addDays } from "./dates";
 import { PRODUCTS } from "./demo-data";
 import type {
-  BillStatus,
   Customer,
   Destination,
   Issuer,
   Order,
   OrdersState,
+  Payment,
   Pricing,
   Product,
   Region,
   ShipStatus,
   Temp,
 } from "./types";
-import { SHIP_STATUSES } from "./types";
+import { ALL_STATUSES, PAYMENT_FLOW } from "./types";
 
 /**
  * 料金・状態・CSV・請求書などの計算。画面から切り離して、テストで確かめている。
@@ -38,6 +38,7 @@ export type DestCalc = {
   options: number;
   ambientFee: number;
   coolFee: number;
+  codFee: number; // 代引き手数料
   subtotal: number;
   /** 常温の送料無料まであと何円か。常温商品がない・すでに無料なら null */
   untilFree: number | null;
@@ -48,8 +49,13 @@ export type DestCalc = {
  * - 常温商品の合計が基準額以上なら常温の送料は無料。未満なら地域別の常温送料
  * - クール商品があれば、金額に関わらず地域別のクール送料
  * - 送料無料の判定は商品金額だけで行う（オプション・送料は含めない）
+ * - 代引きなら、届け先ごとに代引き手数料（その届け先で代金を受け取るため）
  */
-export function calcDestination(d: Pick<Destination, "items" | "options" | "region">, pricing: Pricing): DestCalc {
+export function calcDestination(
+  d: Pick<Destination, "items" | "options" | "region">,
+  pricing: Pricing,
+  payment: Payment = "振込",
+): DestCalc {
   let ambientGoods = 0;
   let coolGoods = 0;
   for (const it of d.items) {
@@ -67,6 +73,7 @@ export function calcDestination(d: Pick<Destination, "items" | "options" | "regi
   const ambientFree = ambientGoods >= pricing.freeShippingMin;
   const ambientFee = ambientGoods > 0 && !ambientFree ? fees.常温 : 0;
   const coolFee = coolGoods > 0 ? fees.クール : 0;
+  const codFee = payment === "代引き" ? pricing.codFee : 0;
   return {
     goods,
     ambientGoods,
@@ -74,13 +81,14 @@ export function calcDestination(d: Pick<Destination, "items" | "options" | "regi
     options,
     ambientFee,
     coolFee,
-    subtotal: goods + options + ambientFee + coolFee,
+    codFee,
+    subtotal: goods + options + ambientFee + coolFee + codFee,
     untilFree: ambientGoods > 0 && !ambientFree ? pricing.freeShippingMin - ambientGoods : null,
   };
 }
 
-export function orderTotal(order: Pick<Order, "destinations">, pricing: Pricing): number {
-  return order.destinations.reduce((sum, d) => sum + calcDestination(d, pricing).subtotal, 0);
+export function orderTotal(order: Pick<Order, "destinations" | "payment">, pricing: Pricing): number {
+  return order.destinations.reduce((sum, d) => sum + calcDestination(d, pricing, order.payment).subtotal, 0);
 }
 
 /** 住所の都道府県から、送料の地域を決める。離島は自動で判定できないので、画面で選び直す */
@@ -113,28 +121,71 @@ export function regionFromAddress(address: string): Region | null {
 
 // ───────── 状態 ─────────
 
-export function nextShipStatus(s: ShipStatus): ShipStatus | null {
-  const i = SHIP_STATUSES.indexOf(s);
-  return i < SHIP_STATUSES.length - 1 ? SHIP_STATUSES[i + 1] : null;
+/** 状態を1つ進めるボタンの言葉（次にやること） */
+export const ACTION_LABEL: Record<ShipStatus, string> = {
+  受付: "",
+  確認済み: "内容を確認した",
+  入金待ち: "振込のご案内を送った",
+  入金済み: "入金を確認した",
+  梱包済み: "梱包した",
+  発送済み: "発送した",
+  代金受取済み: "代金の受取を確認した",
+};
+
+/** 支払い方法の流れで、次の状態。最後なら null */
+export function nextStatus(payment: Payment, s: ShipStatus): ShipStatus | null {
+  const flow = PAYMENT_FLOW[payment];
+  const i = flow.indexOf(s);
+  return i >= 0 && i < flow.length - 1 ? flow[i + 1] : null;
 }
 
-export function shipCounts(orders: Order[]): Record<ShipStatus, number> {
-  const c = { 受付: 0, 確認: 0, 梱包: 0, 発送: 0 } as Record<ShipStatus, number>;
+/**
+ * 振込の入金の2つの段階（ご案内・入金確認）は、注文まとめて1回なので、届け先ごとには進めない。
+ * それ以外（内容確認・梱包・発送・代金受取）は届け先ごとに進める。
+ */
+export function isOrderStep(next: ShipStatus): boolean {
+  return next === "入金待ち" || next === "入金済み";
+}
+
+/** 梱包・発送してよいか（振込は入金済みから、代引きは内容確認から） */
+export function readyToPack(payment: Payment, s: ShipStatus): boolean {
+  const flow = PAYMENT_FLOW[payment];
+  const from = payment === "振込" ? "入金済み" : "確認済み";
+  return flow.indexOf(s) >= flow.indexOf(from) && s !== "発送済み" && s !== "代金受取済み";
+}
+
+/** 届け先ごとの状態を数える */
+export function statusCounts(orders: Order[]): Record<ShipStatus, number> {
+  const c = Object.fromEntries(ALL_STATUSES.map((x) => [x, 0])) as Record<ShipStatus, number>;
   for (const o of orders) for (const d of o.destinations) c[d.status]++;
   return c;
 }
 
-export function billCounts(orders: Order[]): Record<BillStatus, number> {
-  const c = { 未請求: 0, 請求済み: 0, 入金済み: 0 } as Record<BillStatus, number>;
-  for (const o of orders) c[o.billing]++;
-  return c;
+/** 注文全体の入金の状態（振込は注文ごと、代引きは届け先ごとの受取から） */
+export function paymentState(order: Order): "入金前" | "入金待ち" | "入金済み" | "代引き（お届け時）" | "代金受取済み" {
+  const st = order.destinations.map((d) => d.status);
+  if (order.payment === "代引き") return st.every((x) => x === "代金受取済み") ? "代金受取済み" : "代引き（お届け時）";
+  const flow = PAYMENT_FLOW.振込;
+  const min = Math.min(...st.map((x) => flow.indexOf(x)));
+  if (min >= flow.indexOf("入金済み")) return "入金済み";
+  if (min >= flow.indexOf("入金待ち")) return "入金待ち";
+  return "入金前";
 }
 
-/** 注文の中でいちばん遅れている届け先の状態（一覧の並び・表示用） */
-export function slowestStatus(order: Order): ShipStatus {
-  let min = SHIP_STATUSES.length - 1;
-  for (const d of order.destinations) min = Math.min(min, SHIP_STATUSES.indexOf(d.status));
-  return SHIP_STATUSES[min];
+/** 注文まとめて振込の段階を進める（すべての届け先が今の段階にいるときだけ） */
+export function canAdvancePayment(order: Order, to: "入金待ち" | "入金済み"): boolean {
+  if (order.payment !== "振込") return false;
+  const from = to === "入金待ち" ? "確認済み" : "入金待ち";
+  return order.destinations.length > 0 && order.destinations.every((d) => d.status === from);
+}
+
+export function advancePayment(s: OrdersState, orderId: string, to: "入金待ち" | "入金済み"): OrdersState {
+  return {
+    ...s,
+    orders: s.orders.map((o) =>
+      o.id === orderId && canAdvancePayment(o, to) ? { ...o, destinations: o.destinations.map((d) => ({ ...d, status: to })) } : o,
+    ),
+  };
 }
 
 export function setShipStatus(s: OrdersState, destId: string, status: ShipStatus): OrdersState {
@@ -147,8 +198,10 @@ export function setShipStatus(s: OrdersState, destId: string, status: ShipStatus
   };
 }
 
-export function setBilling(s: OrdersState, orderIds: string[], billing: BillStatus): OrdersState {
-  return { ...s, orders: s.orders.map((o) => (orderIds.includes(o.id) ? { ...o, billing } : o)) };
+/** 代引きは、届け先が注文者の自宅のときだけ選べる（贈り物で、届け先の人に代金を払わせないため） */
+export function codAllowed(orderer: { name: string; address: string }, dests: { name: string; address: string }[]): boolean {
+  const n = (x: string) => x.replace(/[\s　]/g, "");
+  return dests.length > 0 && dests.every((d) => n(d.name) === n(orderer.name) && n(d.address) === n(orderer.address));
 }
 
 export function removeOrder(s: OrdersState, orderId: string): OrdersState {
@@ -171,12 +224,13 @@ export type NewCustomer = Omit<Customer, "id" | "history" | "note">;
 /**
  * 新しい注文を登録する。customerId が無ければ、注文者を顧客台帳に新しく足す。
  * customerId と newCustomer の両方があれば、そのお客さんの名前・電話・住所を newCustomer の内容に直す。
- * 届け先は「受付」、請求は「未請求」から始まる。
+ * 届け先は「受付」から始まる。
  */
 export function addOrder(
   s: OrdersState,
   input: {
     channel: Order["channel"];
+    payment: Payment;
     receivedAt: string;
     customerId: string | null;
     newCustomer: NewCustomer | null;
@@ -203,7 +257,7 @@ export function addOrder(
     channel: input.channel,
     receivedAt: input.receivedAt,
     customerId,
-    billing: "未請求",
+    payment: input.payment,
     memo: input.memo,
     destinations: input.destinations.map((d, i) => ({
       ...d,
@@ -253,12 +307,12 @@ export function optionLabels(d: Destination): string[] {
 
 export type ShipRow = { order: Order; dest: Destination; customer: Customer | undefined; shipDate: string | null };
 
-/** まだ発送していない届け先を、発送日ごとにまとめる（日付指定なしは最後） */
+/** まだ発送していない届け先のうち、梱包・発送してよいもの（振込は入金済み、代引きは内容確認済みから） */
 export function shippingGroups(s: OrdersState): { shipDate: string | null; rows: ShipRow[] }[] {
   const rows: ShipRow[] = [];
   for (const o of s.orders) {
     for (const d of o.destinations) {
-      if (d.status === "発送") continue;
+      if (!readyToPack(o.payment, d.status)) continue;
       rows.push({ order: o, dest: d, customer: s.customers.find((c) => c.id === o.customerId), shipDate: shipDateFor(d) });
     }
   }
@@ -266,6 +320,16 @@ export function shippingGroups(s: OrdersState): { shipDate: string | null; rows:
     a === null ? 1 : b === null ? -1 : a.localeCompare(b),
   );
   return keys.map((k) => ({ shipDate: k, rows: rows.filter((r) => r.shipDate === k) }));
+}
+
+/** まだ梱包できない届け先（入金前・内容確認前） */
+export function notReadyRows(s: OrdersState): ShipRow[] {
+  const rows: ShipRow[] = [];
+  for (const o of s.orders)
+    for (const d of o.destinations)
+      if (!readyToPack(o.payment, d.status) && d.status !== "発送済み" && d.status !== "代金受取済み")
+        rows.push({ order: o, dest: d, customer: s.customers.find((c) => c.id === o.customerId), shipDate: shipDateFor(d) });
+  return rows;
 }
 
 function csvCell(v: string | number): string {
@@ -286,16 +350,19 @@ export const SHIP_CSV_HEADER = [
   "配達希望日",
   "時間帯",
   "記事（化粧箱・のし）",
+  "代引き金額",
 ];
 
 /**
  * 送り状用の宛名データ。荷物1個につき1行（常温とクールが混ざる届け先は2行）。
  * 列は汎用の形。運送会社ごとの取り込み形式に合わせる部分は要確認。
  */
-export function shippingCsv(rows: ShipRow[]): string {
+export function shippingCsv(rows: ShipRow[], pricing: Pricing): string {
   const lines = [SHIP_CSV_HEADER.join(",")];
   for (const { order, dest, customer } of rows) {
-    for (const parcel of parcelsOf(dest)) {
+    // 代引きの金額は、届け先の1個目の荷物でまとめて受け取る
+    const cod = order.payment === "代引き" ? calcDestination(dest, pricing, "代引き").subtotal : 0;
+    for (const [i, parcel] of parcelsOf(dest).entries()) {
       lines.push(
         [
           `${order.code}-${dest.id.split("-").pop()}`,
@@ -310,6 +377,7 @@ export function shippingCsv(rows: ShipRow[]): string {
           dest.deliveryDate ?? "",
           dest.timeSlot ?? "",
           optionLabels(dest).join("・"),
+          i === 0 && cod > 0 ? cod : "",
         ]
           .map(csvCell)
           .join(","),
@@ -334,17 +402,14 @@ export type InvoiceLine = {
   rate: 8 | 10;
 };
 
+/** 請求書（振込のご案内に添える）・納品書の中身。先払いなので、注文1件ごとに1枚 */
 export type Invoice = {
-  key: string; // "YYYY-MM:customerId"
-  month: string;
+  key: string; // 注文のid
+  order: Order;
   customer: Customer | undefined;
-  customerId: string;
-  orders: Order[];
   lines: InvoiceLine[];
   byRate: { rate: 8 | 10; total: number; tax: number }[];
   total: number;
-  status: BillStatus | "一部入金";
-  unshipped: number; // まだ発送していない届け先の数
 };
 
 /** 税込の合計から、含まれる消費税を出す（1円未満切り捨て） */
@@ -361,7 +426,7 @@ export function invoiceLines(order: Order, pricing: Pricing): InvoiceLine[] {
       const p = productOf(it.productId);
       lines.push({ date: order.receivedAt, label: `${p.name}${to}`, qty: it.qty, unit: p.price, amount: p.price * it.qty, rate: 8 });
     }
-    const c = calcDestination(d, pricing);
+    const c = calcDestination(d, pricing, order.payment);
     if (d.options.box) lines.push({ date: order.receivedAt, label: `化粧箱${to}`, qty: 1, unit: pricing.options.box, amount: pricing.options.box, rate: 10 });
     if (d.options.wrap) lines.push({ date: order.receivedAt, label: `包装紙${to}`, qty: 1, unit: pricing.options.wrap, amount: pricing.options.wrap, rate: 10 });
     if (d.options.noshi && pricing.options.noshi > 0)
@@ -371,45 +436,67 @@ export function invoiceLines(order: Order, pricing: Pricing): InvoiceLine[] {
       const kinds = [c.ambientFee > 0 ? "常温" : "", c.coolFee > 0 ? "クール" : ""].filter(Boolean).join("・");
       lines.push({ date: order.receivedAt, label: `送料 ${kinds}・${d.region}${to}`, qty: 1, unit: fee, amount: fee, rate: 10 });
     }
+    if (c.codFee > 0) lines.push({ date: order.receivedAt, label: `代引き手数料${to}`, qty: 1, unit: c.codFee, amount: c.codFee, rate: 10 });
   }
   return lines;
 }
 
-/** 月締め: 受付日の月ごと・注文者ごとに、1枚の請求書にまとめる */
-export function buildInvoices(s: OrdersState, pricing: Pricing): Invoice[] {
-  const groups = new Map<string, Order[]>();
-  for (const o of s.orders) {
-    const key = `${o.receivedAt.slice(0, 7)}:${o.customerId}`;
-    groups.set(key, [...(groups.get(key) ?? []), o]);
+export function buildInvoice(s: OrdersState, orderId: string, pricing: Pricing): Invoice | null {
+  const order = s.orders.find((o) => o.id === orderId);
+  if (!order) return null;
+  const lines = invoiceLines(order, pricing);
+  const byRate = ([8, 10] as const)
+    .map((rate) => {
+      const total = lines.filter((l) => l.rate === rate).reduce((n, l) => n + l.amount, 0);
+      return { rate, total, tax: taxIncluded(total, rate) };
+    })
+    .filter((r) => r.total > 0);
+  return {
+    key: order.id,
+    order,
+    customer: s.customers.find((c) => c.id === order.customerId),
+    lines,
+    byRate,
+    total: lines.reduce((n, l) => n + l.amount, 0),
+  };
+}
+
+/** 発送予定の目安（届け先の商品のうち、いちばん遅いもの）。商品が1つもなければ null */
+export function shipWindowOf(d: Pick<Destination, "items">): string[] {
+  return [...new Set(d.items.filter((it) => it.qty > 0).map((it) => productOf(it.productId).shipWindow))];
+}
+
+/** お客さんに送る「振込のご案内」の文（LINE・メールにそのまま貼る） */
+export function transferGuide(order: Order, customer: Customer | undefined, pricing: Pricing, issuer: Issuer): string {
+  const total = orderTotal(order, pricing);
+  const lines = [
+    `${customer?.name ?? ""}様`,
+    "",
+    `このたびは${issuer.name}にご注文いただき、ありがとうございます。`,
+    `ご注文（番号 ${order.code}）の内容とお振込のご案内です。`,
+    "",
+  ];
+  for (const d of order.destinations) {
+    lines.push(`■ ${d.name}様へ`);
+    for (const it of d.items) lines.push(`・${productOf(it.productId).name} ×${it.qty}`);
+    const opts = optionLabels(d);
+    if (opts.length) lines.push(`・${opts.join("・")}`);
+    lines.push(`　小計 ${yen(calcDestination(d, pricing, order.payment).subtotal)}（送料込み）`);
+    lines.push(`　発送予定: ${shipWindowOf(d).join("／")}`);
   }
-  const out: Invoice[] = [];
-  for (const [key, orders] of groups) {
-    const [month, customerId] = key.split(":");
-    orders.sort((a, b) => a.receivedAt.localeCompare(b.receivedAt));
-    const lines = orders.flatMap((o) => invoiceLines(o, pricing));
-    const byRate = ([8, 10] as const)
-      .map((rate) => {
-        const total = lines.filter((l) => l.rate === rate).reduce((n, l) => n + l.amount, 0);
-        return { rate, total, tax: taxIncluded(total, rate) };
-      })
-      .filter((r) => r.total > 0);
-    const statuses = new Set(orders.map((o) => o.billing));
-    const status: Invoice["status"] =
-      statuses.size === 1 ? orders[0].billing : statuses.has("入金済み") ? "一部入金" : statuses.has("未請求") ? "未請求" : "請求済み";
-    out.push({
-      key,
-      month,
-      customerId,
-      customer: s.customers.find((c) => c.id === customerId),
-      orders,
-      lines,
-      byRate,
-      total: lines.reduce((n, l) => n + l.amount, 0),
-      status,
-      unshipped: orders.reduce((n, o) => n + o.destinations.filter((d) => d.status !== "発送").length, 0),
-    });
-  }
-  return out.sort((a, b) => b.month.localeCompare(a.month) || (a.customer?.name ?? "").localeCompare(b.customer?.name ?? "", "ja"));
+  lines.push(
+    "",
+    `ご請求金額: ${yen(total)}（税込・送料込み）`,
+    `お振込先: ${issuer.bank}`,
+    `お振込期限: ご案内から${issuer.payDays}日以内`,
+    "",
+    "ご入金を確認してから、梱包・発送いたします。",
+    "収穫の時期は天候により前後します。発送の日が決まりましたら、あらためてご連絡します。",
+    "",
+    issuer.name,
+    `TEL ${issuer.phone}`,
+  );
+  return lines.join("\n");
 }
 
 export type Check = { label: string; ok: boolean; hint?: string; required: boolean };

@@ -3,37 +3,34 @@
 import Link from "next/link";
 import { formatLong } from "@/lib/dates";
 import { ISSUER, PRICING } from "@/lib/demo-data";
-import { buildInvoices, invoiceChecks, yen } from "@/lib/orders";
+import { buildInvoice, invoiceChecks, yen } from "@/lib/orders";
 import { useOrders } from "@/lib/store";
 import { btn, Card } from "./ui";
 
 /** 請求書1枚。印刷すると、この部分だけが紙に出る */
 export function InvoiceView({ invoiceKey }: { invoiceKey: string }) {
   const [state] = useOrders();
-  const key = invoiceKey.replace("_", ":");
-  const inv = buildInvoices(state, PRICING).find((i) => i.key === key);
+  const inv = buildInvoice(state, invoiceKey, PRICING);
 
   if (!inv) {
     return (
       <Card>
         <p>この請求書は見つかりません。</p>
         <Link href="/admin/invoices" className="underline">
-          請求書の一覧へ
+          入金の画面へ
         </Link>
       </Card>
     );
   }
 
-  const [y, m] = inv.month.split("-").map(Number);
-  const lastDay = new Date(Date.UTC(y, m, 0)).getUTCDate();
-  const closing = `${inv.month}-${String(lastDay).padStart(2, "0")}`;
+  const order = inv.order;
   const checks = invoiceChecks(inv, ISSUER);
 
   return (
     <>
       <div className="flex flex-wrap items-center gap-2 print:hidden">
-        <Link href={`/admin/invoices?month=${inv.month}`} className="text-sm underline">
-          ← 請求書の一覧へ
+        <Link href={`/admin/orders/${order.id}`} className="text-sm underline">
+          ← 注文{order.code}へ
         </Link>
         <button type="button" className={`${btn.main} ml-auto`} onClick={() => window.print()}>
           印刷する
@@ -67,10 +64,8 @@ export function InvoiceView({ invoiceKey }: { invoiceKey: string }) {
             )}
           </div>
           <div className="text-right text-[13px]">
-            <p>請求日 {closing.replaceAll("-", "/")}</p>
-            <p>
-              {y}年{m}月分（{m}月末締め）
-            </p>
+            <p>ご注文日 {order.receivedAt.replaceAll("-", "/")}</p>
+            <p>ご注文番号 {order.code}</p>
             <p className="mt-2 font-bold">{ISSUER.name}</p>
             <p>登録番号 {ISSUER.registrationNo}</p>
             <p>{ISSUER.address}</p>
@@ -134,8 +129,14 @@ export function InvoiceView({ invoiceKey }: { invoiceKey: string }) {
         </div>
 
         <div className="text-[13px]">
-          <p>お振込先: {ISSUER.bank}</p>
-          <p>お支払い期限: 翌月末まで</p>
+          {order.payment === "振込" ? (
+            <>
+              <p>お振込先: {ISSUER.bank}</p>
+              <p>お支払い期限: ご案内から{ISSUER.payDays}日以内（ご入金を確認してから発送します）</p>
+            </>
+          ) : (
+            <p>お支払い方法: 代金引換（お届けのときに配送業者へお支払いください）</p>
+          )}
           <p className="mt-2 text-muted">これはデモの請求書です。発行者・登録番号・口座・金額はすべて架空の想定です。</p>
         </div>
       </article>

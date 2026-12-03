@@ -2,10 +2,12 @@
 
 import { useState } from "react";
 import { PRICING, PRODUCTS } from "@/lib/demo-data";
-import { addOrder, calcDestination, productOf, regionFromAddress, yen } from "@/lib/orders";
+import { addOrder, calcDestination, codAllowed, productOf, regionFromAddress, yen } from "@/lib/orders";
 import { useOrders } from "@/lib/store";
 import {
   CHANNELS,
+  PAYMENTS,
+  type Payment,
   OMOTE,
   REGIONS,
   TIME_SLOTS,
@@ -121,6 +123,7 @@ export function OrderForm({ mode, onDone }: { mode: "admin" | "customer"; onDone
   const [person, setPerson] = useState<Person>(EMPTY_PERSON);
   const [dests, setDests] = useState<DestDraft[]>([newDest(1, mode === "customer")]);
   const [memo, setMemo] = useState("");
+  const [paymentChoice, setPaymentChoice] = useState<Payment>("振込");
   const [errors, setErrors] = useState<string[]>([]);
 
   const existing = state.customers.find((c) => c.id === customerId);
@@ -135,7 +138,11 @@ export function OrderForm({ mode, onDone }: { mode: "admin" | "customer"; onDone
   const lastOrder = existing ? lastOrderText(state, existing.id) : null;
 
   const finals = dests.map((d) => toDestination(d, orderer));
-  const total = finals.reduce((n, d) => n + calcDestination(d, PRICING).subtotal, 0);
+  // 代引きは、届け先がすべて注文者の自宅のときだけ（贈答品は受け取る人が払うことになるため）
+  // 「注文者と同じ」の届け先か、住所を入れて自宅と同じとわかる届け先だけなら代引きにできる
+  const codOk = dests.every((d, i) => d.same || (finals[i].address.trim() !== "" && codAllowed(orderer, [finals[i]])));
+  const payment: Payment = paymentChoice === "代引き" && !codOk ? "振込" : paymentChoice;
+  const total = finals.reduce((n, d) => n + calcDestination(d, PRICING, payment).subtotal, 0);
 
   function patch(key: number, change: Partial<DestDraft>) {
     setDests((ds) => ds.map((d) => (d.key === key ? { ...d, ...change } : d)));
@@ -160,6 +167,7 @@ export function OrderForm({ mode, onDone }: { mode: "admin" | "customer"; onDone
         s,
         {
           channel: mode === "customer" ? "フォーム" : channel,
+          payment,
           receivedAt: mode === "customer" ? today() : receivedAt,
           customerId: existing?.id ?? null,
           newCustomer: {
@@ -257,7 +265,7 @@ export function OrderForm({ mode, onDone }: { mode: "admin" | "customer"; onDone
 
       {dests.map((d, i) => {
         const fin = finals[i];
-        const calc = calcDestination(fin, PRICING);
+        const calc = calcDestination(fin, PRICING, payment);
         const auto = regionFromAddress((d.same ? orderer : d).address);
         return (
           <fieldset key={d.key} className="flex flex-col gap-3 rounded-xl border-2 border-primary/40 bg-surface p-4">
@@ -327,6 +335,7 @@ export function OrderForm({ mode, onDone }: { mode: "admin" | "customer"; onDone
                         <span className="block text-[13px] text-muted">
                           {yen(p.price)}・{p.season}
                         </span>
+                        <span className="block text-[13px] text-muted">発送予定: {p.shipWindow}</span>
                       </span>
                       <button type="button" aria-label={`${p.name}を1つ減らす`} className="size-10 rounded-lg border border-muted text-lg disabled:opacity-30" disabled={q === 0} onClick={() => patch(d.key, { qty: { ...d.qty, [p.id]: q - 1 } })}>
                         −
@@ -402,6 +411,12 @@ export function OrderForm({ mode, onDone }: { mode: "admin" | "customer"; onDone
               <dd className="text-right">{calc.ambientGoods === 0 ? "—" : calc.ambientFee === 0 ? "無料" : yen(calc.ambientFee)}</dd>
               <dt>クールの送料</dt>
               <dd className="text-right">{calc.coolGoods === 0 ? "—" : yen(calc.coolFee)}</dd>
+              {calc.codFee > 0 && (
+                <>
+                  <dt>代引き手数料</dt>
+                  <dd className="text-right">{yen(calc.codFee)}</dd>
+                </>
+              )}
               <dt className="border-t border-line pt-1 font-bold">この届け先の小計</dt>
               <dd className="border-t border-line pt-1 text-right font-bold">{yen(calc.subtotal)}</dd>
             </dl>
@@ -430,6 +445,47 @@ export function OrderForm({ mode, onDone }: { mode: "admin" | "customer"; onDone
       >
         ＋ 別の届け先を足す（贈答で何か所かに送る）
       </button>
+
+      <fieldset className="flex flex-col gap-3 rounded-xl border border-line bg-surface p-4">
+        <legend className="px-1 font-bold">お支払い方法</legend>
+        <div className="flex flex-col gap-2" role="radiogroup" aria-label="お支払い方法">
+          {PAYMENTS.map((pm) => {
+            const disabled = pm === "代引き" && !codOk;
+            return (
+              <label
+                key={pm}
+                className={`flex min-h-11 items-start gap-2 rounded-lg border-2 px-3 py-2 ${
+                  payment === pm ? "border-primary bg-ok-bg" : "border-line"
+                } ${disabled ? "cursor-not-allowed opacity-50" : "cursor-pointer"}`}
+              >
+                <input
+                  type="radio"
+                  name="payment"
+                  value={pm}
+                  checked={payment === pm}
+                  disabled={disabled}
+                  onChange={() => setPaymentChoice(pm)}
+                  className="mt-1 size-5"
+                />
+                <span>
+                  <b>{pm === "振込" ? "銀行振込（先払い）" : "代引き（お届けのときに払う）"}</b>
+                  <span className="block text-sm text-muted">
+                    {pm === "振込"
+                      ? "入金を確認してから、梱包・発送します。"
+                      : `代引き手数料 ${yen(PRICING.codFee)}（届け先1か所ごと）。届け先がご自宅のときだけ選べます。`}
+                  </span>
+                </span>
+              </label>
+            );
+          })}
+        </div>
+        {!codOk && (
+          <p className="text-sm text-muted">
+            {paymentChoice === "代引き" ? "届け先にご自宅以外が入ったので、振込に切りかえました。" : ""}
+            贈答（ご自宅以外への届け先）があるときは、受け取る方が代金を払うことになるので代引きは使えません。
+          </p>
+        )}
+      </fieldset>
 
       <Field label={mode === "admin" ? "メモ（FAXの補足、電話で聞いたことなど）" : "ご要望（任意）"} htmlFor="memo">
         <textarea id="memo" rows={2} className={inputCls} value={memo} onChange={(e) => setMemo(e.target.value)} />
