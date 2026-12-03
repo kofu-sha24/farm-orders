@@ -76,6 +76,18 @@ function lastOrderText(state: OrdersState, customerId: string): string | null {
   return null;
 }
 
+/** 台帳の内容から、入力欄で書きかえたところ */
+function changedFields(c: Person, p: Person): string[] {
+  const labels: [keyof Person, string][] = [
+    ["name", "名前"],
+    ["kana", "よみがな"],
+    ["phone", "電話"],
+    ["postal", "郵便番号"],
+    ["address", "住所"],
+  ];
+  return labels.filter(([k]) => (c[k] ?? "").trim() !== (p[k] ?? "").trim()).map(([, l]) => l);
+}
+
 function makeId(): string {
   return `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`;
 }
@@ -112,7 +124,7 @@ export function OrderForm({ mode, onDone }: { mode: "admin" | "customer"; onDone
   const [errors, setErrors] = useState<string[]>([]);
 
   const existing = state.customers.find((c) => c.id === customerId);
-  const orderer: Person = existing ?? person;
+  const orderer: Person = person;
   const pastDests = existing
     ? state.orders
         .filter((o) => o.customerId === existing.id)
@@ -150,7 +162,13 @@ export function OrderForm({ mode, onDone }: { mode: "admin" | "customer"; onDone
           channel: mode === "customer" ? "フォーム" : channel,
           receivedAt: mode === "customer" ? today() : receivedAt,
           customerId: existing?.id ?? null,
-          newCustomer: existing ? null : { ...person, name: person.name.trim(), kana: person.kana?.trim() || undefined },
+          newCustomer: {
+            name: person.name.trim(),
+            kana: person.kana?.trim() || undefined,
+            phone: person.phone.trim(),
+            postal: person.postal.trim(),
+            address: person.address.trim(),
+          },
           destinations: finals,
           memo: memo.trim(),
         },
@@ -191,37 +209,50 @@ export function OrderForm({ mode, onDone }: { mode: "admin" | "customer"; onDone
         {existing ? (
           <div className="flex flex-col gap-1 rounded-lg border-2 border-primary bg-ok-bg p-3 text-ok-ink">
             <p>
-              <b className="text-lg">{existing.name}様</b>
-              {existing.kana && <span className="ml-2 text-sm">{existing.kana}</span>}
-            </p>
-            <p className="text-[15px]">
-              {existing.phone || "電話なし"} / {existing.address || "住所なし"}
+              顧客台帳の <b>{existing.name}様</b> を選んでいます。下の欄に、台帳の名前・電話・住所を入れました。
             </p>
             {lastOrder && <p className="text-sm">前回: {lastOrder}</p>}
             {existing.note && <p className="text-sm">メモ: {existing.note}</p>}
-            <button type="button" className="self-start text-sm underline" onClick={() => setCustomerId("")}>
+            <button
+              type="button"
+              className="self-start text-sm underline"
+              onClick={() => {
+                setCustomerId("");
+                setPerson(EMPTY_PERSON);
+              }}
+            >
               ちがう人を選びなおす
             </button>
           </div>
         ) : (
-          <>
-            {mode === "admin" && (
-              <CustomerSearch
-                state={state}
-                onPick={(c) => setCustomerId(c.id)}
-                onNew={(q) => {
-                  // 探した言葉を、電話番号か名前として下の欄に入れておく
-                  const digits = q.replace(/[^0-9０-９-－]/g, "");
-                  if (q && digits === q) setPerson((x) => ({ ...x, phone: q }));
-                  else if (q) setPerson((x) => ({ ...x, name: q }));
-                  requestAnimationFrame(() => document.getElementById(q && digits === q ? "orderer-phone" : "orderer-name")?.focus());
-                }}
-              />
-            )}
-            {mode === "admin" && <p className="text-sm text-muted">新しいお客さんは、下に入力してください。</p>}
-            <PersonFields prefix="orderer" withKana={mode === "admin"} value={person} onChange={(p) => setPerson((x) => ({ ...x, ...p }))} />
-          </>
+          mode === "admin" && (
+            <CustomerSearch
+              state={state}
+              onPick={(c) => {
+                setCustomerId(c.id);
+                setPerson({ name: c.name, kana: c.kana ?? "", phone: c.phone, postal: c.postal, address: c.address });
+              }}
+              onNew={(q) => {
+                // 探した言葉を、電話番号か名前として下の欄に入れておく
+                const digits = q.replace(/[^0-9０-９-－]/g, "");
+                if (q && digits === q) setPerson((x) => ({ ...x, phone: q }));
+                else if (q) setPerson((x) => ({ ...x, name: q }));
+                requestAnimationFrame(() => document.getElementById(q && digits === q ? "orderer-phone" : "orderer-name")?.focus());
+              }}
+            />
+          )
         )}
+        {mode === "admin" && (
+          <p className="text-sm text-muted">
+            {existing
+              ? "電話番号や住所が変わっていたら、ここで直してください。登録すると台帳も新しくなります。"
+              : "新しいお客さんは、下に入力してください。"}
+          </p>
+        )}
+        {existing && changedFields(existing, person).length > 0 && (
+          <p className="text-sm font-bold text-short">台帳から変わったところ: {changedFields(existing, person).join("・")}（登録すると台帳も直ります）</p>
+        )}
+        <PersonFields prefix="orderer" withKana={mode === "admin"} value={person} onChange={(p) => setPerson((x) => ({ ...x, ...p }))} />
       </fieldset>
 
       {dests.map((d, i) => {
@@ -240,24 +271,29 @@ export function OrderForm({ mode, onDone }: { mode: "admin" | "customer"; onDone
             {!d.same && (
               <>
                 {pastDests.length > 0 && (
-                  <Field label="前に送った届け先から選ぶ" htmlFor={`past-${d.key}`}>
-                    <select
-                      id={`past-${d.key}`}
-                      className={inputCls}
-                      value=""
-                      onChange={(e) => {
-                        const p = pastDests.find((x) => x.id === e.target.value);
-                        if (p) patch(d.key, { name: p.name, phone: p.phone, postal: p.postal, address: p.address, region: p.region, regionTouched: true });
-                      }}
-                    >
-                      <option value="">選ぶ…</option>
-                      {pastDests.map((p) => (
-                        <option key={p.id} value={p.id}>
-                          {p.name}（{p.region}）
-                        </option>
-                      ))}
-                    </select>
-                  </Field>
+                  <div className="flex flex-col gap-1">
+                    <span className="text-sm text-muted">前に送った相手（押すと、名前・電話・住所が入ります）</span>
+                    <div className="flex flex-wrap gap-2">
+                      {pastDests.map((p) => {
+                        const on = d.name === p.name && d.address === p.address;
+                        return (
+                          <button
+                            key={p.id}
+                            type="button"
+                            aria-pressed={on}
+                            onClick={() =>
+                              patch(d.key, { name: p.name, phone: p.phone, postal: p.postal, address: p.address, region: p.region, regionTouched: true })
+                            }
+                            className={`min-h-11 rounded-lg border-2 px-3 text-left text-[15px] ${
+                              on ? "border-primary bg-ok-bg font-bold" : "border-line bg-surface hover:border-primary"
+                            }`}
+                          >
+                            {p.name}様<span className="ml-1 text-sm font-normal text-muted">{p.address.slice(0, 3)}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
                 )}
                 <PersonFields prefix={`d${d.key}`} value={d} onChange={(p) => patch(d.key, p)} />
               </>
