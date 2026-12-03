@@ -22,7 +22,7 @@ export default function Home() {
             1つの受注一覧にまとめる
           </h1>
           <p className="text-[15px]">
-            直販・贈答の注文を受ける小規模農家のための、受注・発送・請求管理アプリです。注文の入口はそのままに、置き場所だけを1つにします。
+            直販・贈答の注文を受ける小規模農家のための、受注・発送・入金管理アプリです。注文の入口はそのままに、置き場所だけを1つにします。
           </p>
         </div>
       </div>
@@ -36,7 +36,7 @@ export default function Home() {
               className="flex flex-col gap-1 rounded-xl border-2 border-primary bg-surface p-4 hover:bg-ok-bg"
             >
               <b className="text-lg text-primary">農園の画面 →</b>
-              <span className="text-sm text-muted">受注一覧、受注登録、発送リスト、請求書、顧客台帳</span>
+              <span className="text-sm text-muted">受注一覧、受注登録、発送リスト、入金、顧客台帳</span>
             </Link>
             <Link
               href="/order"

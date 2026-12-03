@@ -5,12 +5,21 @@ export type Channel = (typeof CHANNELS)[number];
 /** 温度帯。クール便は送料無料の対象外 */
 export type Temp = "常温" | "クール";
 
-/** 届け先ごとの状態（発送まで）。請求は注文者ごとに別に持つ */
-export const SHIP_STATUSES = ["受付", "確認", "梱包", "発送"] as const;
-export type ShipStatus = (typeof SHIP_STATUSES)[number];
+/** 支払い方法。振込は先払い（入金を確認してから梱包・発送）、代引きはお届けのときに代金を受け取る */
+export const PAYMENTS = ["振込", "代引き"] as const;
+export type Payment = (typeof PAYMENTS)[number];
 
-export const BILL_STATUSES = ["未請求", "請求済み", "入金済み"] as const;
-export type BillStatus = (typeof BILL_STATUSES)[number];
+/** 届け先ごとの状態。支払い方法によって通る順番が違う（PAYMENT_FLOW） */
+export type ShipStatus = "受付" | "確認済み" | "入金待ち" | "入金済み" | "梱包済み" | "発送済み" | "代金受取済み";
+
+/** 状態の進む順番 */
+export const PAYMENT_FLOW: Record<Payment, ShipStatus[]> = {
+  振込: ["受付", "確認済み", "入金待ち", "入金済み", "梱包済み", "発送済み"],
+  代引き: ["受付", "確認済み", "梱包済み", "発送済み", "代金受取済み"],
+};
+
+/** 一覧で件数を出すときの並び */
+export const ALL_STATUSES: ShipStatus[] = ["受付", "確認済み", "入金待ち", "入金済み", "梱包済み", "発送済み", "代金受取済み"];
 
 export const REGIONS = ["関東", "東北・中部", "関西", "中国・四国", "九州", "北海道", "沖縄・離島"] as const;
 export type Region = (typeof REGIONS)[number];
@@ -27,6 +36,7 @@ export type Product = {
   temp: Temp;
   price: number; // 税込
   season: string;
+  shipWindow: string; // 発送予定の目安（例: 7月中旬〜8月上旬ごろ）
 };
 
 export type Item = { productId: string; qty: number };
@@ -58,7 +68,7 @@ export type Order = {
   receivedAt: string; // 受付日 "YYYY-MM-DD"
   customerId: string; // 注文者（請求先）
   destinations: Destination[];
-  billing: BillStatus;
+  payment: Payment;
   memo: string;
 };
 
@@ -79,6 +89,7 @@ export type Pricing = {
   freeShippingMin: number; // 常温商品の合計がこの金額以上なら常温送料が無料
   shipping: Record<Region, { 常温: number; クール: number }>;
   options: { box: number; wrap: number; noshi: number };
+  codFee: number; // 代引き手数料（届け先1か所ごと）
 };
 
 /** 請求書に載せる発行者の情報 */
@@ -88,10 +99,11 @@ export type Issuer = {
   address: string;
   phone: string;
   bank: string;
+  payDays: number; // 振込の期限（ご案内から何日以内）
 };
 
 export type OrdersState = {
-  version: 1;
+  version: 2;
   orders: Order[];
   customers: Customer[];
   nextCode: number; // 次の注文番号（A=0）

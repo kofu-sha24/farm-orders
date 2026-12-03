@@ -8,7 +8,7 @@ const TABS: [string, string][] = [
   ["/admin", "受注一覧"],
   ["/admin/new", "受注登録"],
   ["/admin/shipping", "発送"],
-  ["/admin/invoices", "請求"],
+  ["/admin/invoices", "入金"],
   ["/admin/customers", "顧客"],
 ];
 

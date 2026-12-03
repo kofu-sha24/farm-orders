@@ -4,7 +4,7 @@ import Link from "next/link";
 import { Card, CopyButton, StatusChip } from "@/components/ui";
 import { formatShort } from "@/lib/dates";
 import { DEMO_YEAR, FARM_NAME, PRICING } from "@/lib/demo-data";
-import { customerRows, invitationMessage, needsInvitation, orderTotal, yen } from "@/lib/orders";
+import { customerRows, invitationMessage, needsInvitation, orderTotal, paymentState, yen } from "@/lib/orders";
 import { useOrders } from "@/lib/store";
 
 function dateText(date: string): string {
@@ -79,7 +79,7 @@ export default function CustomersPage() {
                       </Link>
                       <span className="text-sm">{o.destinations.map((d) => `${d.name}様`).join("・")}へ</span>
                       <span className="ml-auto tabular-nums">{yen(orderTotal(o, PRICING))}</span>
-                      <StatusChip status={o.billing} />
+                      <StatusChip status={paymentState(o)} />
                     </li>
                   ))}
                   {c.history.map((h) => (

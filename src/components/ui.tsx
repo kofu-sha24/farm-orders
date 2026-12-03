@@ -11,16 +11,17 @@ export function Card({ children, className = "" }: { children: React.ReactNode; 
 
 const CHIP: Record<string, string> = {
   受付: "border-demo-line bg-demo text-demo-ink",
-  確認: "border-muted bg-track text-foreground",
-  梱包: "border-primary bg-ok-bg text-ok-ink",
-  発送: "border-primary bg-primary text-on-primary",
-  未請求: "border-short bg-short-bg text-short-ink",
-  請求済み: "border-demo-line bg-demo text-demo-ink",
-  一部入金: "border-demo-line bg-demo text-demo-ink",
+  確認済み: "border-muted bg-track text-foreground",
+  入金待ち: "border-short bg-short-bg text-short-ink",
+  入金前: "border-muted bg-track text-foreground",
   入金済み: "border-primary bg-ok-bg text-ok-ink",
+  梱包済み: "border-primary bg-ok-bg text-ok-ink",
+  発送済み: "border-primary bg-primary text-on-primary",
+  代金受取済み: "border-primary bg-primary text-on-primary",
+  "代引き（お届け時）": "border-muted bg-track text-foreground",
 };
 
-/** 状態の札（受付・確認・梱包・発送／未請求・請求済み・入金済み） */
+/** 状態の札（受付・確認済み・入金待ち・入金済み・梱包済み・発送済み・代金受取済み） */
 export function StatusChip({ status, className = "" }: { status: string; className?: string }) {
   return (
     <span
@@ -33,7 +34,7 @@ export function StatusChip({ status, className = "" }: { status: string; classNa
   );
 }
 
-/** 受付経路（電話・FAX・LINE・フォーム） */
+/** 受付経路（電話・FAX・LINE・フォーム）や支払い方法 */
 export function ChannelChip({ channel }: { channel: string }) {
   return (
     <span className="inline-block shrink-0 whitespace-nowrap rounded border border-line px-1.5 text-[12px] text-muted">

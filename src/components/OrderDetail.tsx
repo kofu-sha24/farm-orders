@@ -5,10 +5,9 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { formatLong } from "@/lib/dates";
 import { PRICING } from "@/lib/demo-data";
-import { calcDestination, orderTotal, parcelsOf, removeOrder, setBilling, yen } from "@/lib/orders";
+import { calcDestination, orderTotal, parcelsOf, paymentState, removeOrder, yen } from "@/lib/orders";
 import { useOrders } from "@/lib/store";
-import { BILL_STATUSES } from "@/lib/types";
-import { DestRow } from "./OrderCard";
+import { DestRow, PaymentActions } from "./OrderCard";
 import { btn, Card, ChannelChip, Notice, StatusChip } from "./ui";
 
 export function OrderDetail({ id, created }: { id: string; created: boolean }) {
@@ -35,7 +34,8 @@ export function OrderDetail({ id, created }: { id: string; created: boolean }) {
       <div className="flex flex-wrap items-center gap-2">
         <h1 className="text-xl font-bold">注文{order.code}</h1>
         <ChannelChip channel={order.channel} />
-        <span className="text-sm text-muted">{formatLong(order.receivedAt)} 受付</span>
+        <ChannelChip channel={order.payment} />
+        <span className="text-sm text-muted">{formatLong(order.receivedAt)} 注文</span>
         <Link href="/admin" className="ml-auto text-sm underline">
           受注一覧へ
         </Link>
@@ -52,7 +52,7 @@ export function OrderDetail({ id, created }: { id: string; created: boolean }) {
       </Card>
 
       {order.destinations.map((d, i) => {
-        const c = calcDestination(d, PRICING);
+        const c = calcDestination(d, PRICING, order.payment);
         const parcels = parcelsOf(d);
         return (
           <Card key={d.id}>
@@ -63,7 +63,7 @@ export function OrderDetail({ id, created }: { id: string; created: boolean }) {
               </span>
             </h2>
             <ul>
-              <DestRow d={d} />
+              <DestRow order={order} d={d} />
             </ul>
             <dl className="grid grid-cols-[1fr_auto] gap-x-4 rounded-lg bg-background p-3 text-[15px] tabular-nums">
               <dt>商品（常温 {yen(c.ambientGoods)}・クール {yen(c.coolGoods)}）</dt>
@@ -76,6 +76,12 @@ export function OrderDetail({ id, created }: { id: string; created: boolean }) {
               </dd>
               <dt>クールの送料（{d.region}）</dt>
               <dd className="text-right">{c.coolGoods === 0 ? "—" : yen(c.coolFee)}</dd>
+              {order.payment === "代引き" && (
+                <>
+                  <dt>代引き手数料</dt>
+                  <dd className="text-right">{yen(c.codFee)}</dd>
+                </>
+              )}
               <dt className="border-t border-line pt-1 font-bold">小計</dt>
               <dd className="border-t border-line pt-1 text-right font-bold">{yen(c.subtotal)}</dd>
             </dl>
@@ -89,26 +95,23 @@ export function OrderDetail({ id, created }: { id: string; created: boolean }) {
 
       <Card>
         <div className="flex flex-wrap items-center gap-2">
-          <h2 className="font-bold">請求</h2>
-          <StatusChip status={order.billing} />
+          <h2 className="font-bold">お支払い（{order.payment}）</h2>
+          <StatusChip status={paymentState(order)} />
           <b className="ml-auto text-lg tabular-nums">合計 {yen(orderTotal(order, PRICING))}</b>
         </div>
-        <div className="flex flex-wrap gap-2" role="group" aria-label="請求の状態">
-          {BILL_STATUSES.map((b) => (
-            <button
-              key={b}
-              type="button"
-              aria-pressed={order.billing === b}
-              onClick={() => update((s) => setBilling(s, [order.id], b))}
-              className={`min-h-10 rounded-lg border-2 px-3 text-sm ${order.billing === b ? "border-primary bg-ok-bg font-bold" : "border-line"}`}
-            >
-              {b}
-            </button>
-          ))}
-        </div>
-        <Link href={`/admin/invoices?month=${order.receivedAt.slice(0, 7)}`} className="text-sm underline">
-          {Number(order.receivedAt.slice(5, 7))}月分の請求書を見る
-        </Link>
+        {order.payment === "振込" ? (
+          <>
+            <p className="text-sm text-muted">先払いです。入金を確認してから梱包・発送します。</p>
+            <PaymentActions order={order} customer={customer} />
+            <Link href={`/admin/invoices/${order.id}`} className="text-sm underline">
+              請求書を見る・印刷する
+            </Link>
+          </>
+        ) : (
+          <p className="text-sm text-muted">
+            お届けのときに、配送業者が代金を受け取ります（代引き手数料 {yen(PRICING.codFee)}／届け先1か所）。発送後、代金が入ったら届け先ごとに「代金の受取を確認した」を押します。
+          </p>
+        )}
       </Card>
 
       <div>

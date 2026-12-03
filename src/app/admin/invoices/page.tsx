@@ -1,6 +1,5 @@
-import { InvoiceList } from "@/components/InvoiceList";
+import { PaymentList } from "@/components/PaymentList";
 
-export default async function InvoicesPage({ searchParams }: { searchParams: Promise<{ month?: string }> }) {
-  const { month } = await searchParams;
-  return <InvoiceList initialMonth={month ?? null} />;
+export default function PaymentsPage() {
+  return <PaymentList />;
 }

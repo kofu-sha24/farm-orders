@@ -2,24 +2,29 @@ import { describe, expect, it } from "vitest";
 import { createDemoState, PRICING, ISSUER, DEMO_YEAR, upgradeState } from "./demo-data";
 import {
   addOrder,
-  buildInvoices,
+  advancePayment,
+  buildInvoice,
   calcDestination,
+  canAdvancePayment,
+  codAllowed,
   codeFor,
   customerRows,
   invoiceChecks,
   needsInvitation,
-  nextShipStatus,
+  nextStatus,
+  notReadyRows,
   orderTotal,
   parcelsOf,
+  paymentState,
+  readyToPack,
   regionFromAddress,
   searchCustomers,
-  setBilling,
-  setShipStatus,
-  shipCounts,
   shipDateFor,
   shippingCsv,
   shippingGroups,
+  statusCounts,
   taxIncluded,
+  transferGuide,
 } from "./orders";
 
 const state = createDemoState();
@@ -76,28 +81,53 @@ describe("住所から地域", () => {
   });
 });
 
-describe("状態", () => {
-  it("届け先の状態を数える", () => {
-    expect(shipCounts(state.orders)).toEqual({ 受付: 1, 確認: 1, 梱包: 2, 発送: 3 });
+describe("状態（振込・代引き）", () => {
+  it("届け先ごとの状態を数える", () => {
+    expect(statusCounts(state.orders)).toEqual({
+      受付: 1, 確認済み: 0, 入金待ち: 1, 入金済み: 1, 梱包済み: 2, 発送済み: 3, 代金受取済み: 0,
+    });
   });
-  it("次の状態", () => {
-    expect(nextShipStatus("受付")).toBe("確認");
-    expect(nextShipStatus("発送")).toBeNull();
+  it("振込は入金のあとに梱包、代引きは確認のあとすぐ梱包", () => {
+    expect(nextStatus("振込", "確認済み")).toBe("入金待ち");
+    expect(nextStatus("振込", "入金済み")).toBe("梱包済み");
+    expect(nextStatus("振込", "発送済み")).toBeNull();
+    expect(nextStatus("代引き", "確認済み")).toBe("梱包済み");
+    expect(nextStatus("代引き", "発送済み")).toBe("代金受取済み");
+    expect(readyToPack("振込", "入金待ち")).toBe(false);
+    expect(readyToPack("振込", "入金済み")).toBe(true);
+    expect(readyToPack("代引き", "確認済み")).toBe(true);
+    expect(readyToPack("代引き", "発送済み")).toBe(false);
   });
-  it("状態を変えても元のデータは変わらない", () => {
-    const next = setShipStatus(state, "o-b-1", "確認");
-    expect(next.orders.find((o) => o.id === "o-b")!.destinations[0].status).toBe("確認");
-    expect(dest("o-b-1").status).toBe("受付");
+  it("振込の入金は注文ごと（届け先がそろっていないと進めない）", () => {
+    expect(paymentState(order("A"))).toBe("入金済み");
+    expect(paymentState(order("E"))).toBe("入金待ち");
+    expect(paymentState(order("B"))).toBe("入金前");
+    expect(paymentState(order("F"))).toBe("代引き（お届け時）");
+    expect(canAdvancePayment(order("B"), "入金待ち")).toBe(false); // まだ内容確認前
+    const next = advancePayment(state, "o-e", "入金済み");
+    expect(next.orders.find((o) => o.id === "o-e")!.destinations[0].status).toBe("入金済み");
+    expect(dest("o-e-1").status).toBe("入金待ち"); // 元のデータは変わらない
+  });
+  it("代引きは、届け先が注文者の自宅のときだけ", () => {
+    const me = { name: "山田 花子", address: "埼玉県さいたま市" };
+    expect(codAllowed(me, [{ name: "山田花子", address: "埼玉県さいたま市" }])).toBe(true);
+    expect(codAllowed(me, [{ name: "田中 一郎", address: "大阪府" }])).toBe(false);
+    expect(codAllowed(me, [me, { name: "田中 一郎", address: "大阪府" }])).toBe(false);
+  });
+  it("代引きは手数料が足される", () => {
+    expect(calcDestination(dest("o-f-1"), PRICING, "代引き")).toMatchObject({ ambientFee: 800, codFee: 330, subtotal: 5330 });
+    expect(orderTotal(order("F"), PRICING)).toBe(5330);
   });
 });
 
 describe("受注の登録", () => {
-  it("新しい注文者は台帳に入り、番号は F から", () => {
+  it("新しい注文者は台帳に入り、番号は G から、状態は受付", () => {
     let n = 0;
     const { state: next, order: o } = addOrder(
       state,
       {
         channel: "電話",
+        payment: "代引き",
         receivedAt: "2026-07-15",
         customerId: null,
         newCustomer: { name: "新井 一", phone: "090", postal: "", address: "埼玉県" },
@@ -112,7 +142,8 @@ describe("受注の登録", () => {
       },
       () => String(++n),
     );
-    expect(o.code).toBe("F");
+    expect(o.code).toBe("G");
+    expect(o.payment).toBe("代引き");
     expect(o.destinations[0].items).toHaveLength(1);
     expect(o.destinations[0].status).toBe("受付");
     expect(next.customers).toHaveLength(state.customers.length + 1);
@@ -131,50 +162,60 @@ describe("発送リスト", () => {
     expect(shipDateFor({ deliveryDate: "2026-07-20", region: "関西" })).toBe("2026-07-19");
     expect(shipDateFor({ deliveryDate: null, region: "関東" })).toBeNull();
   });
-  it("発送済みは入らず、日付指定なしは最後", () => {
+  it("入金済み・梱包済みだけが入り、入金前の届け先は別にする", () => {
     const g = shippingGroups(state);
     expect(g.map((x) => x.shipDate)).toEqual(["2026-07-19", "2026-12-21", null]);
-    expect(g.flatMap((x) => x.rows).length).toBe(4);
+    expect(g.flatMap((x) => x.rows.map((r) => r.dest.id)).sort()).toEqual(["o-a-1", "o-a-2", "o-d-2"]);
+    expect(notReadyRows(state).map((r) => r.dest.id).sort()).toEqual(["o-b-1", "o-e-1"]);
   });
   it("常温とクールが混ざる届け先は荷物2個", () => {
     expect(parcelsOf(dest("o-a-1")).map((p) => p.temp)).toEqual(["クール", "常温"]);
   });
-  it("CSV は荷物1個につき1行", () => {
+  it("CSV は荷物1個につき1行、代引きの金額は1個目に", () => {
     const rows = shippingGroups(state).flatMap((x) => x.rows);
-    const csv = shippingCsv(rows);
-    const lines = csv.trim().split("\r\n");
-    expect(lines).toHaveLength(1 + 5);
+    const lines = shippingCsv(rows, PRICING).trim().split("\r\n");
+    expect(lines).toHaveLength(1 + 4);
     expect(lines[1]).toContain("A-1,クール,田中 一郎");
     expect(lines[1]).toContain("化粧箱・のし（御中元・山田）");
+    const b = { ...state, orders: state.orders.map((o) => (o.id === "o-f" ? { ...o, destinations: o.destinations.map((d) => ({ ...d, status: "梱包済み" as const })) } : o)) };
+    const f = shippingCsv(shippingGroups(b).flatMap((x) => x.rows).filter((r) => r.order.id === "o-f"), PRICING).trim().split("\r\n");
+    expect(f).toHaveLength(2); // ジャムもジュースも常温なので荷物1個
+    expect(f[1].endsWith(",5330")).toBe(true);
+    expect(lines.every((l, i) => i === 0 || l.endsWith(","))).toBe(true); // 振込の荷物は代引き金額なし
   });
 });
 
-describe("請求書", () => {
-  it("月ごと・注文者ごとにまとめ、税率ごとに分ける", () => {
-    const invs = buildInvoices(state, PRICING);
-    const a = invs.find((i) => i.key === "2026-07:c-yamada")!;
+describe("請求書・振込のご案内", () => {
+  it("注文ごとに1枚、税率ごとに分ける", () => {
+    const a = buildInvoice(state, "o-a", PRICING)!;
     expect(a.total).toBe(16000);
     // 商品 6,600+4,800 = 11,400 は8%、化粧箱500×2と送料 2,400+1,200 は10%
     expect(a.byRate).toEqual([
       { rate: 8, total: 11400, tax: 844 },
       { rate: 10, total: 4600, tax: 418 },
     ]);
-    expect(a.unshipped).toBe(2);
-    expect(invs.map((i) => i.month)).toEqual(["2026-07", "2026-07", "2026-07", "2026-06", "2026-06"]);
+  });
+  it("代引き手数料は10%の行に入る", () => {
+    const f = buildInvoice(state, "o-f", PRICING)!;
+    expect(f.lines.at(-1)).toMatchObject({ label: "代引き手数料（木村 浩二様へ）", amount: 330, rate: 10 });
+    expect(f.total).toBe(5330);
   });
   it("税込から消費税", () => {
     expect(taxIncluded(1080, 8)).toBe(80);
     expect(taxIncluded(1100, 10)).toBe(100);
   });
   it("住所がない注文者は、郵送先だけ注意（必須ではない）", () => {
-    const e = buildInvoices(state, PRICING).find((i) => i.customerId === "c-kato")!;
+    const e = buildInvoice(state, "o-e", PRICING)!;
     const checks = invoiceChecks(e, ISSUER);
     expect(checks.filter((c) => !c.ok).map((c) => [c.label, c.required])).toEqual([["郵送先の住所", false]]);
     expect(invoiceChecks(e, { ...ISSUER, registrationNo: "" }).find((c) => c.label.startsWith("登録番号"))!.ok).toBe(false);
   });
-  it("請求の状態を変える", () => {
-    const next = setBilling(state, ["o-a"], "請求済み");
-    expect(buildInvoices(next, PRICING).find((i) => i.key === "2026-07:c-yamada")!.status).toBe("請求済み");
+  it("振込のご案内に、金額・振込先・発送予定が入る", () => {
+    const t = transferGuide(order("A"), state.customers.find((c) => c.id === "c-yamada"), PRICING, ISSUER);
+    expect(t).toContain("ご請求金額: 16,000円");
+    expect(t).toContain(ISSUER.bank);
+    expect(t).toContain("発送予定: 7月中旬〜8月上旬ごろ／ご入金・ご注文の確認後3日以内");
+    expect(t).toContain("■ 鈴木 美咲様へ");
   });
 });
 
@@ -215,6 +256,9 @@ describe("顧客の検索", () => {
 });
 
 describe("前の版のデータ", () => {
+  it("版1（後払いの流れ）のデータは、デモを最初に戻す", () => {
+    expect(upgradeState({ version: 1, orders: [], customers: [] })).toEqual(createDemoState());
+  });
   it("よみがなが無いデモのお客さんにも、よみがなを補って探せる", () => {
     const old = { ...state, customers: state.customers.map((c) => ({ ...c, kana: undefined })) };
     expect(searchCustomers(old, "やまだ")).toEqual([]);
@@ -228,6 +272,7 @@ describe("台帳のお客さんで受注して、住所を直す", () => {
       state,
       {
         channel: "電話",
+        payment: "振込",
         receivedAt: "2026-07-15",
         customerId: "c-yamada",
         newCustomer: { name: "山田 花子", kana: "やまだ はなこ", phone: "090-0000-9999", postal: "330-0001", address: "埼玉県さいたま市浦和区新町1" },
