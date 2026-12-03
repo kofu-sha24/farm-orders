@@ -170,6 +170,7 @@ export type NewCustomer = Omit<Customer, "id" | "history" | "note">;
 
 /**
  * 新しい注文を登録する。customerId が無ければ、注文者を顧客台帳に新しく足す。
+ * customerId と newCustomer の両方があれば、そのお客さんの名前・電話・住所を newCustomer の内容に直す。
  * 届け先は「受付」、請求は「未請求」から始まる。
  */
 export function addOrder(
@@ -190,6 +191,10 @@ export function addOrder(
     if (!input.newCustomer) throw new Error("注文者がありません");
     customerId = `c-${makeId()}`;
     customers = [...customers, { id: customerId, ...input.newCustomer, note: "", history: [] }];
+  } else if (input.newCustomer) {
+    // 台帳のお客さんを選んで、電話番号や住所を直したときは、台帳も新しい内容にする
+    const update = input.newCustomer;
+    customers = customers.map((c) => (c.id === customerId ? { ...c, ...update } : c));
   }
   const orderId = `o-${makeId()}`;
   const order: Order = {

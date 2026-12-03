@@ -221,3 +221,32 @@ describe("前の版のデータ", () => {
     expect(searchCustomers(upgradeState(old), "やまだ").map((h) => h.customer.name)).toEqual(["山田 花子"]);
   });
 });
+
+describe("台帳のお客さんで受注して、住所を直す", () => {
+  it("台帳の電話・住所も新しくなる（メモと過去の注文は残る）", () => {
+    const { state: next, order: o } = addOrder(
+      state,
+      {
+        channel: "電話",
+        receivedAt: "2026-07-15",
+        customerId: "c-yamada",
+        newCustomer: { name: "山田 花子", kana: "やまだ はなこ", phone: "090-0000-9999", postal: "330-0001", address: "埼玉県さいたま市浦和区新町1" },
+        destinations: [
+          {
+            name: "山田 花子", phone: "", postal: "", address: "埼玉県さいたま市浦和区新町1", region: "関東",
+            items: [{ productId: "jam", qty: 1 }],
+            options: { box: false, wrap: false, noshi: null }, deliveryDate: null, timeSlot: null,
+          },
+        ],
+        memo: "",
+      },
+      () => "x",
+    );
+    expect(o.customerId).toBe("c-yamada");
+    expect(next.customers).toHaveLength(state.customers.length);
+    const c = next.customers.find((x) => x.id === "c-yamada")!;
+    expect([c.phone, c.address]).toEqual(["090-0000-9999", "埼玉県さいたま市浦和区新町1"]);
+    expect(c.note).toBe(state.customers.find((x) => x.id === "c-yamada")!.note);
+    expect(c.history).toHaveLength(1);
+  });
+});
