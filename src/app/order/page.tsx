@@ -14,9 +14,17 @@ export default function CustomerOrderPage() {
   return (
     <div>
       <header className="bg-primary text-on-primary">
-        <div className="mx-auto max-w-2xl px-4 py-5">
-          <p className="text-sm">{FARM_NAME}（架空）</p>
-          <h1 className="text-xl font-bold">果物のご注文フォーム</h1>
+        <div className="mx-auto flex max-w-2xl items-start justify-between gap-2 px-4 py-5">
+          <div>
+            <p className="text-sm">{FARM_NAME}（架空）</p>
+            <h1 className="text-lg font-bold sm:text-xl">果物のご注文フォーム</h1>
+          </div>
+          <Link
+            href="/"
+            className="flex min-h-9 shrink-0 items-center rounded-md border border-white/70 px-2.5 text-sm font-bold hover:bg-white/15"
+          >
+            ← 最初のページに戻る
+          </Link>
         </div>
       </header>
       <main className="mx-auto flex max-w-2xl flex-col gap-4 px-4 py-5">
