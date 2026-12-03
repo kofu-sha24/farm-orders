@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { PRICING, PRODUCTS } from "@/lib/demo-data";
-import { addOrder, calcDestination, regionFromAddress, yen } from "@/lib/orders";
+import { addOrder, calcDestination, productOf, regionFromAddress, yen } from "@/lib/orders";
 import { useOrders } from "@/lib/store";
 import {
   CHANNELS,
@@ -13,12 +13,14 @@ import {
   type Destination,
   type Omote,
   type Order,
+  type OrdersState,
   type Region,
   type TimeSlot,
 } from "@/lib/types";
+import { CustomerSearch } from "./CustomerSearch";
 import { btn, Field, inputCls, Notice } from "./ui";
 
-type Person = { name: string; phone: string; postal: string; address: string };
+type Person = { name: string; kana?: string; phone: string; postal: string; address: string };
 
 type DestDraft = Person & {
   key: number;
@@ -58,6 +60,20 @@ function newDest(key: number, same: boolean): DestDraft {
 function today(): string {
   const d = new Date();
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+/** 「2026/7/6(月) 桃 秀品 2kg×2（2か所へ）」のような、前回の注文の一言 */
+function lastOrderText(state: OrdersState, customerId: string): string | null {
+  const o = state.orders.filter((x) => x.customerId === customerId).sort((a, b) => b.receivedAt.localeCompare(a.receivedAt))[0];
+  const c = state.customers.find((x) => x.id === customerId);
+  const h = c?.history.slice().sort((a, b) => b.date.localeCompare(a.date))[0];
+  if (o && (!h || o.receivedAt >= h.date)) {
+    const items = o.destinations.flatMap((d) => d.items.map((it) => `${productOf(it.productId).name}×${it.qty}`));
+    const to = o.destinations.length > 1 ? `（${o.destinations.length}か所へ）` : "";
+    return `${o.receivedAt.slice(0, 4)}/${Number(o.receivedAt.slice(5, 7))}/${Number(o.receivedAt.slice(8))} ${items.join("、")}${to}`;
+  }
+  if (h) return `${h.date.slice(0, 4)}/${Number(h.date.slice(5, 7))}/${Number(h.date.slice(8))} ${h.summary}`;
+  return null;
 }
 
 function makeId(): string {
@@ -104,6 +120,8 @@ export function OrderForm({ mode, onDone }: { mode: "admin" | "customer"; onDone
         .filter((d, i, all) => all.findIndex((x) => x.name === d.name && x.address === d.address) === i)
     : [];
 
+  const lastOrder = existing ? lastOrderText(state, existing.id) : null;
+
   const finals = dests.map((d) => toDestination(d, orderer));
   const total = finals.reduce((n, d) => n + calcDestination(d, PRICING).subtotal, 0);
 
@@ -132,7 +150,7 @@ export function OrderForm({ mode, onDone }: { mode: "admin" | "customer"; onDone
           channel: mode === "customer" ? "フォーム" : channel,
           receivedAt: mode === "customer" ? today() : receivedAt,
           customerId: existing?.id ?? null,
-          newCustomer: existing ? null : { ...person, name: person.name.trim() },
+          newCustomer: existing ? null : { ...person, name: person.name.trim(), kana: person.kana?.trim() || undefined },
           destinations: finals,
           memo: memo.trim(),
         },
@@ -170,25 +188,39 @@ export function OrderForm({ mode, onDone }: { mode: "admin" | "customer"; onDone
 
       <fieldset className="flex flex-col gap-3 rounded-xl border border-line bg-surface p-4">
         <legend className="px-1 font-bold">{mode === "admin" ? "注文者（請求先）" : "ご注文者さま"}</legend>
-        {mode === "admin" && (
-          <Field label="顧客台帳から選ぶ" htmlFor="customer">
-            <select id="customer" className={inputCls} value={customerId} onChange={(e) => setCustomerId(e.target.value)}>
-              <option value="">新しいお客さん（下に入力）</option>
-              {state.customers.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.name}
-                  {c.address ? `（${c.address.slice(0, 3)}）` : ""}
-                </option>
-              ))}
-            </select>
-          </Field>
-        )}
         {existing ? (
-          <p className="text-[15px]">
-            {existing.name}様 / {existing.phone || "電話なし"} / {existing.address || "住所なし"}
-          </p>
+          <div className="flex flex-col gap-1 rounded-lg border-2 border-primary bg-ok-bg p-3 text-ok-ink">
+            <p>
+              <b className="text-lg">{existing.name}様</b>
+              {existing.kana && <span className="ml-2 text-sm">{existing.kana}</span>}
+            </p>
+            <p className="text-[15px]">
+              {existing.phone || "電話なし"} / {existing.address || "住所なし"}
+            </p>
+            {lastOrder && <p className="text-sm">前回: {lastOrder}</p>}
+            {existing.note && <p className="text-sm">メモ: {existing.note}</p>}
+            <button type="button" className="self-start text-sm underline" onClick={() => setCustomerId("")}>
+              ちがう人を選びなおす
+            </button>
+          </div>
         ) : (
-          <PersonFields prefix="orderer" value={person} onChange={(p) => setPerson((x) => ({ ...x, ...p }))} />
+          <>
+            {mode === "admin" && (
+              <CustomerSearch
+                state={state}
+                onPick={(c) => setCustomerId(c.id)}
+                onNew={(q) => {
+                  // 探した言葉を、電話番号か名前として下の欄に入れておく
+                  const digits = q.replace(/[^0-9０-９-－]/g, "");
+                  if (q && digits === q) setPerson((x) => ({ ...x, phone: q }));
+                  else if (q) setPerson((x) => ({ ...x, name: q }));
+                  requestAnimationFrame(() => document.getElementById(q && digits === q ? "orderer-phone" : "orderer-name")?.focus());
+                }}
+              />
+            )}
+            {mode === "admin" && <p className="text-sm text-muted">新しいお客さんは、下に入力してください。</p>}
+            <PersonFields prefix="orderer" withKana={mode === "admin"} value={person} onChange={(p) => setPerson((x) => ({ ...x, ...p }))} />
+          </>
         )}
       </fieldset>
 
@@ -391,12 +423,27 @@ export function OrderForm({ mode, onDone }: { mode: "admin" | "customer"; onDone
   );
 }
 
-function PersonFields({ prefix, value, onChange }: { prefix: string; value: Person; onChange: (p: Partial<Person>) => void }) {
+function PersonFields({
+  prefix,
+  value,
+  onChange,
+  withKana = false,
+}: {
+  prefix: string;
+  value: Person;
+  onChange: (p: Partial<Person>) => void;
+  withKana?: boolean;
+}) {
   return (
     <div className="grid gap-3 sm:grid-cols-2">
       <Field label="名前" htmlFor={`${prefix}-name`}>
         <input id={`${prefix}-name`} className={inputCls} autoComplete="off" value={value.name} onChange={(e) => onChange({ name: e.target.value })} />
       </Field>
+      {withKana && (
+        <Field label="よみがな（次から、ひらがなで探せます）" htmlFor={`${prefix}-kana`}>
+          <input id={`${prefix}-kana`} className={inputCls} autoComplete="off" placeholder="例: やまだ はなこ" value={value.kana ?? ""} onChange={(e) => onChange({ kana: e.target.value })} />
+        </Field>
+      )}
       <Field label="電話" htmlFor={`${prefix}-phone`}>
         <input id={`${prefix}-phone`} type="tel" className={inputCls} autoComplete="off" value={value.phone} onChange={(e) => onChange({ phone: e.target.value })} />
       </Field>

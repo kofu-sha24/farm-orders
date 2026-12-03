@@ -66,6 +66,7 @@ export type Order = {
 export type Customer = {
   id: string;
   name: string;
+  kana?: string; // よみがな（電話で聞いた名前を、ひらがなで探せるように）
   phone: string;
   postal: string;
   address: string;
