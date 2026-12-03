@@ -12,6 +12,7 @@ import {
   orderTotal,
   parcelsOf,
   regionFromAddress,
+  searchCustomers,
   setBilling,
   setShipStatus,
   shipCounts,
@@ -182,5 +183,33 @@ describe("顧客台帳", () => {
     const rows = customerRows(state, PRICING, DEMO_YEAR);
     expect(needsInvitation(rows).map((r) => r.customer.name).sort()).toEqual(["井上 正", "松本 和子"].sort());
     expect(rows.find((r) => r.customer.id === "c-yamada")!.thisYear).toBe(16000);
+  });
+});
+
+describe("顧客の検索", () => {
+  const names = (q: string) => searchCustomers(state, q).map((h) => h.customer.name);
+  it("漢字・ひらがな・カタカナ・空白なしで探せる", () => {
+    expect(names("山田")).toEqual(["山田 花子"]);
+    expect(names("やまだ")).toEqual(["山田 花子"]);
+    expect(names("ヤマダ ハナコ")).toEqual(["山田 花子"]);
+    expect(names("山田花子")).toEqual(["山田 花子"]);
+  });
+  it("「とう」は佐藤・加藤の両方（最近の注文が上）", () => {
+    expect(names("とう")).toEqual(["加藤 恵", "佐藤 健"]);
+  });
+  it("電話番号はハイフンなし・一部でも探せる", () => {
+    expect(names("09000001111")).toEqual(["山田 花子"]);
+    expect(names("0000-3333")).toEqual(["木村 浩二"]);
+    expect(names("０３")).toEqual([]); // 3けた未満は電話番号として探さない
+  });
+  it("住所や、前に送った届け先の名前でも探せる", () => {
+    expect(names("熊谷")).toEqual(["松本 和子"]);
+    const h = searchCustomers(state, "田中")[0];
+    expect(h.customer.name).toBe("山田 花子");
+    expect(h.matchedBy).toEqual(["届け先"]);
+    expect(h.viaDest).toEqual(["田中 一郎"]);
+  });
+  it("空なら何も出さない", () => {
+    expect(searchCustomers(state, "  ")).toEqual([]);
   });
 });

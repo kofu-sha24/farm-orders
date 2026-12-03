@@ -59,6 +59,7 @@ export default function CustomersPage() {
             <details className="rounded-xl border border-line bg-surface p-4">
               <summary className="flex cursor-pointer flex-wrap items-center gap-x-3 gap-y-1">
                 <b className="text-lg">{c.name}様</b>
+                {c.kana && <span className="text-sm text-muted">{c.kana}</span>}
                 <span className="text-sm text-muted">{c.address ? c.address.slice(0, 3) : "住所なし"}</span>
                 <span className="ml-auto text-sm tabular-nums">
                   {DEMO_YEAR}年 {yen(thisYear)}／{DEMO_YEAR - 1}年 {yen(lastYear)}

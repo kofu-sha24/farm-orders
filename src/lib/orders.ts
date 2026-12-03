@@ -477,3 +477,60 @@ export function invitationMessage(name: string, farm: string, freeShippingMin: n
     farm,
   ].join("\n");
 }
+
+// ───────── 顧客の検索（電話で注文を受けたとき） ─────────
+
+/** 比べやすい形にする: 空白を消し、カタカナをひらがなに、全角英数を半角に、小文字に */
+export function normalizeText(s: string): string {
+  return s
+    .normalize("NFKC")
+    .replace(/[\s　]/g, "")
+    .replace(/[ァ-ヶ]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0x60))
+    .toLowerCase();
+}
+
+function digitsOf(s: string): string {
+  return s.normalize("NFKC").replace(/\D/g, "");
+}
+
+export type CustomerHit = {
+  customer: Customer;
+  matchedBy: ("名前" | "よみがな" | "電話" | "住所" | "届け先")[];
+  /** 届け先の名前で当たったときの、その届け先の名前 */
+  viaDest: string[];
+  lastDate: string | null;
+  orderCount: number;
+};
+
+/**
+ * 名前（漢字・ひらがな・カタカナ）、電話番号（ハイフンなし・一部でも）、住所、
+ * 過去に送った届け先の名前で、顧客台帳を探す。最近注文があった人を上にする。
+ */
+export function searchCustomers(s: OrdersState, query: string): CustomerHit[] {
+  const q = normalizeText(query);
+  if (!q) return [];
+  const qDigits = digitsOf(query);
+  const phoneQuery = qDigits.length >= 3 && qDigits.length === q.replace(/[-ー－]/g, "").length;
+  const hits: CustomerHit[] = [];
+  for (const c of s.customers) {
+    const orders = s.orders.filter((o) => o.customerId === c.id);
+    const matchedBy: CustomerHit["matchedBy"] = [];
+    const viaDest: string[] = [];
+    if (phoneQuery) {
+      const phones = [c.phone, ...orders.flatMap((o) => o.destinations.map((d) => (d.name === c.name ? d.phone : "")))];
+      if (phones.some((p) => p && digitsOf(p).includes(qDigits))) matchedBy.push("電話");
+    } else {
+      if (normalizeText(c.name).includes(q)) matchedBy.push("名前");
+      if (c.kana && normalizeText(c.kana).includes(q)) matchedBy.push("よみがな");
+      if (c.address && normalizeText(c.address).includes(q)) matchedBy.push("住所");
+      for (const o of orders)
+        for (const d of o.destinations)
+          if (d.name !== c.name && normalizeText(d.name).includes(q) && !viaDest.includes(d.name)) viaDest.push(d.name);
+      if (viaDest.length > 0) matchedBy.push("届け先");
+    }
+    if (matchedBy.length === 0) continue;
+    const dates = [...orders.map((o) => o.receivedAt), ...c.history.map((h) => h.date)].sort();
+    hits.push({ customer: c, matchedBy, viaDest, lastDate: dates.at(-1) ?? null, orderCount: orders.length + c.history.length });
+  }
+  return hits.sort((a, b) => (b.lastDate ?? "").localeCompare(a.lastDate ?? ""));
+}

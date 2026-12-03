@@ -60,6 +60,7 @@ const CUSTOMERS: Customer[] = [
   {
     id: "c-yamada",
     name: "山田 花子",
+    kana: "やまだ はなこ",
     phone: "090-0000-1111",
     postal: "330-0000",
     address: "埼玉県さいたま市浦和区高砂0-0-1",
@@ -69,6 +70,7 @@ const CUSTOMERS: Customer[] = [
   {
     id: "c-takahashi",
     name: "高橋 里奈",
+    kana: "たかはし りな",
     phone: "090-0000-2222",
     postal: "220-0000",
     address: "神奈川県横浜市西区みなとみらい0-0-2",
@@ -78,6 +80,7 @@ const CUSTOMERS: Customer[] = [
   {
     id: "c-kimura",
     name: "木村 浩二",
+    kana: "きむら こうじ",
     phone: "03-0000-3333",
     postal: "160-0000",
     address: "東京都新宿区西新宿0-0-3",
@@ -87,6 +90,7 @@ const CUSTOMERS: Customer[] = [
   {
     id: "c-sato",
     name: "佐藤 健",
+    kana: "さとう けん",
     phone: "090-0000-4444",
     postal: "300-0000",
     address: "茨城県つくば市竹園0-0-4",
@@ -96,6 +100,7 @@ const CUSTOMERS: Customer[] = [
   {
     id: "c-kato",
     name: "加藤 恵",
+    kana: "かとう めぐみ",
     phone: "090-0000-5555",
     postal: "",
     address: "",
@@ -105,6 +110,7 @@ const CUSTOMERS: Customer[] = [
   {
     id: "c-matsumoto",
     name: "松本 和子",
+    kana: "まつもと かずこ",
     phone: "048-000-6666",
     postal: "360-0000",
     address: "埼玉県熊谷市本町0-0-6",
@@ -114,6 +120,7 @@ const CUSTOMERS: Customer[] = [
   {
     id: "c-inoue",
     name: "井上 正",
+    kana: "いのうえ ただし",
     phone: "090-0000-7777",
     postal: "260-0000",
     address: "千葉県千葉市中央区中央0-0-7",
