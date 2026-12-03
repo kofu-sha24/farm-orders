@@ -21,13 +21,7 @@ export function AdminNav() {
       <div className="mx-auto flex max-w-3xl items-center justify-between gap-2 px-4 pt-3">
         <Link href="/admin" className="font-bold">
           {FARM_NAME}
-          <span className="ml-2 hidden text-sm font-normal sm:inline">直販の受注</span>
-        </Link>
-        <Link
-          href="/"
-          className="flex min-h-9 shrink-0 items-center rounded-md border border-white/70 px-2.5 text-sm font-bold hover:bg-white/15"
-        >
-          ← 最初のページに戻る
+          <span className="ml-2 text-sm font-normal">直販の受注</span>
         </Link>
       </div>
       <nav className="mx-auto flex max-w-3xl px-1" aria-label="メニュー">
