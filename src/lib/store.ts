@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useSyncExternalStore } from "react";
-import { createDemoState } from "./demo-data";
+import { createDemoState, upgradeState } from "./demo-data";
 import type { OrdersState } from "./types";
 
 /**
@@ -30,7 +30,7 @@ function load(): OrdersState {
   if (raw) {
     try {
       const parsed = JSON.parse(raw) as OrdersState;
-      if (parsed?.version === 1) value = parsed;
+      if (parsed?.version === 1) value = upgradeState(parsed);
     } catch {
       value = null;
     }

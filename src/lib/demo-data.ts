@@ -279,3 +279,15 @@ const ORDERS: Order[] = [
 export function createDemoState(): OrdersState {
   return structuredClone({ version: 1, orders: ORDERS, customers: CUSTOMERS, nextCode: ORDERS.length });
 }
+
+/**
+ * 前の版で保存されたデータを、今の版に合わせる。
+ * よみがなを足す前に保存したブラウザでは、デモのお客さんによみがなが無いので、ここで補う。
+ */
+export function upgradeState(s: OrdersState): OrdersState {
+  const demo = new Map(CUSTOMERS.map((c) => [c.id, c]));
+  return {
+    ...s,
+    customers: s.customers.map((c) => (c.kana || !demo.get(c.id)?.kana ? c : { ...c, kana: demo.get(c.id)!.kana })),
+  };
+}

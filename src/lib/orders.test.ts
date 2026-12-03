@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { createDemoState, PRICING, ISSUER, DEMO_YEAR } from "./demo-data";
+import { createDemoState, PRICING, ISSUER, DEMO_YEAR, upgradeState } from "./demo-data";
 import {
   addOrder,
   buildInvoices,
@@ -211,5 +211,13 @@ describe("顧客の検索", () => {
   });
   it("空なら何も出さない", () => {
     expect(searchCustomers(state, "  ")).toEqual([]);
+  });
+});
+
+describe("前の版のデータ", () => {
+  it("よみがなが無いデモのお客さんにも、よみがなを補って探せる", () => {
+    const old = { ...state, customers: state.customers.map((c) => ({ ...c, kana: undefined })) };
+    expect(searchCustomers(old, "やまだ")).toEqual([]);
+    expect(searchCustomers(upgradeState(old), "やまだ").map((h) => h.customer.name)).toEqual(["山田 花子"]);
   });
 });
