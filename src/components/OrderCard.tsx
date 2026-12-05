@@ -22,7 +22,7 @@ import {
 } from "@/lib/orders";
 import { useOrders } from "@/lib/store";
 import type { Customer, Destination, Order } from "@/lib/types";
-import { btn, ChannelChip, CopyButton, StatusChip } from "./ui";
+import { btn, CopyButton, StatusChip } from "./ui";
 
 export function itemsText(d: Destination): string {
   return d.items.map((it) => `${productOf(it.productId).name}×${it.qty}`).join("、");
@@ -118,13 +118,13 @@ export function PaymentActions({ order, customer }: { order: Order; customer: Cu
       </div>
     );
   }
-  if (paymentState(order) === "入金前") {
+  if (paymentState(order) === "未案内") {
     return <p className="text-sm text-muted">すべての届け先の内容を確認すると、振込のご案内を送れます。</p>;
   }
   return null;
 }
 
-function GuidePanel({ order, customer, children }: { order: Order; customer: Customer | undefined; children?: React.ReactNode }) {
+export function GuidePanel({ order, customer, children }: { order: Order; customer: Customer | undefined; children?: React.ReactNode }) {
   const text = transferGuide(order, customer, PRICING, ISSUER);
   return (
     <div className="flex flex-col gap-2 text-foreground">
@@ -139,34 +139,5 @@ function GuidePanel({ order, customer, children }: { order: Order; customer: Cus
         {children}
       </div>
     </div>
-  );
-}
-
-export function OrderCard({ order, customer }: { order: Order; customer: Customer | undefined }) {
-  return (
-    <article className="flex flex-col gap-3 rounded-xl border border-line bg-surface p-4">
-      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-        <Link href={`/admin/orders/${order.id}`} className="text-lg font-bold text-primary underline">
-          注文{order.code}
-        </Link>
-        <ChannelChip channel={order.channel} />
-        <ChannelChip channel={order.payment} />
-        <span className="text-sm text-muted">{formatShort(order.receivedAt)} 注文</span>
-        <span className="ml-auto flex items-center gap-2">
-          <b className="tabular-nums">{yen(orderTotal(order, PRICING))}</b>
-          <StatusChip status={paymentState(order)} />
-        </span>
-      </div>
-      <p className="text-[15px]">
-        注文者: <b>{customer?.name ?? "（不明）"}様</b>
-        {order.destinations.length > 1 && <span className="ml-2 text-sm text-muted">届け先 {order.destinations.length}か所</span>}
-      </p>
-      <PaymentActions order={order} customer={customer} />
-      <ul className="flex flex-col gap-2 rounded-lg bg-background p-3">
-        {order.destinations.map((d) => (
-          <DestRow key={d.id} order={order} d={d} />
-        ))}
-      </ul>
-    </article>
   );
 }

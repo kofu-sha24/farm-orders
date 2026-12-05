@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { PRICING, PRODUCTS } from "@/lib/demo-data";
+import { DEMO_TODAY, PRICING, PRODUCTS } from "@/lib/demo-data";
 import { addOrder, calcDestination, codAllowed, productOf, regionFromAddress, yen } from "@/lib/orders";
 import { useOrders } from "@/lib/store";
 import {
@@ -59,9 +59,9 @@ function newDest(key: number, same: boolean): DestDraft {
   };
 }
 
+/** デモでは「今日」を DEMO_TODAY（想定）にそろえる。本番では実際の今日にする */
 function today(): string {
-  const d = new Date();
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  return DEMO_TODAY;
 }
 
 /** 「2026/7/6(月) 桃 秀品 2kg×2（2か所へ）」のような、前回の注文の一言 */

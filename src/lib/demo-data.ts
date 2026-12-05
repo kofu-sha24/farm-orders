@@ -10,6 +10,11 @@ export const FARM_NAME = "やまなみ果樹園";
 export const SITE_TITLE = "やまなみ果樹園 直販受注（デモ）";
 /** 「今年」「前年」を決めるための、デモの年 */
 export const DEMO_YEAR = 2026;
+/**
+ * デモの「今日」（想定）。デモの注文は夏の注文なので、今日を7月19日として
+ * 「本日発送」「配達希望まであと何日」を計算する。本番では実際の今日にする。
+ */
+export const DEMO_TODAY = "2026-07-19";
 
 export const ISSUER: Issuer = {
   name: "やまなみ果樹園",
@@ -21,11 +26,11 @@ export const ISSUER: Issuer = {
 };
 
 export const PRODUCTS: Product[] = [
-  { id: "momo-home", name: "桃 家庭用 2kg", temp: "クール", price: 3200, season: "7〜8月", shipWindow: "7月中旬〜8月上旬ごろ" },
-  { id: "momo-best", name: "桃 秀品 2kg", temp: "クール", price: 4800, season: "7〜8月", shipWindow: "7月中旬〜8月上旬ごろ" },
-  { id: "ichigo", name: "いちご 12粒", temp: "クール", price: 3600, season: "12〜5月", shipWindow: "12月下旬〜5月ごろ" },
-  { id: "nashi", name: "梨 5kg", temp: "常温", price: 4500, season: "8〜10月", shipWindow: "8月下旬〜10月ごろ" },
-  { id: "ringo", name: "りんご 5kg", temp: "常温", price: 3800, season: "10〜12月", shipWindow: "10月下旬〜12月ごろ" },
+  { id: "momo-home", name: "桃 家庭用 2kg", temp: "クール", price: 3200, season: "7〜8月", shipWindow: "7月中旬〜8月上旬ごろ", shipSeason: { from: "07-11", to: "08-10" } },
+  { id: "momo-best", name: "桃 秀品 2kg", temp: "クール", price: 4800, season: "7〜8月", shipWindow: "7月中旬〜8月上旬ごろ", shipSeason: { from: "07-11", to: "08-10" } },
+  { id: "ichigo", name: "いちご 12粒", temp: "クール", price: 3600, season: "12〜5月", shipWindow: "12月下旬〜5月ごろ", shipSeason: { from: "12-21", to: "05-31" } },
+  { id: "nashi", name: "梨 5kg", temp: "常温", price: 4500, season: "8〜10月", shipWindow: "8月下旬〜10月ごろ", shipSeason: { from: "08-21", to: "10-31" } },
+  { id: "ringo", name: "りんご 5kg", temp: "常温", price: 3800, season: "10〜12月", shipWindow: "10月下旬〜12月ごろ", shipSeason: { from: "10-21", to: "12-31" } },
   { id: "jam", name: "桃ジャム 2本セット", temp: "常温", price: 1800, season: "通年", shipWindow: "ご入金・ご注文の確認後3日以内" },
   { id: "juice", name: "果実ジュース 3本セット", temp: "常温", price: 2400, season: "通年", shipWindow: "ご入金・ご注文の確認後3日以内" },
 ];

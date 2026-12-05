@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { createDemoState, PRICING, ISSUER, DEMO_YEAR, upgradeState } from "./demo-data";
+import { createDemoState, PRICING, ISSUER, DEMO_TODAY, DEMO_YEAR, upgradeState } from "./demo-data";
 import {
   addOrder,
   advancePayment,
@@ -25,6 +25,12 @@ import {
   statusCounts,
   taxIncluded,
   transferGuide,
+  inShipSeason,
+  matchesFilter,
+  shipState,
+  sortByDue,
+  taskSummary,
+  workRows,
 } from "./orders";
 
 const state = createDemoState();
@@ -101,7 +107,7 @@ describe("状態（振込・代引き）", () => {
   it("振込の入金は注文ごと（届け先がそろっていないと進めない）", () => {
     expect(paymentState(order("A"))).toBe("入金済み");
     expect(paymentState(order("E"))).toBe("入金待ち");
-    expect(paymentState(order("B"))).toBe("入金前");
+    expect(paymentState(order("B"))).toBe("未案内");
     expect(paymentState(order("F"))).toBe("代引き（お届け時）");
     expect(canAdvancePayment(order("B"), "入金待ち")).toBe(false); // まだ内容確認前
     const next = advancePayment(state, "o-e", "入金済み");
@@ -293,5 +299,53 @@ describe("台帳のお客さんで受注して、住所を直す", () => {
     expect([c.phone, c.address]).toEqual(["090-0000-9999", "埼玉県さいたま市浦和区新町1"]);
     expect(c.note).toBe(state.customers.find((x) => x.id === "c-yamada")!.note);
     expect(c.history).toHaveLength(1);
+  });
+});
+
+describe("今日やること（受注一覧）", () => {
+  const rows = workRows(state, DEMO_TODAY);
+  const row = (id: string) => rows.find((r) => r.dest.id === id)!;
+
+  it("1行 = 1届け先。お金の状態は注文ごと、発送の状態は届け先ごとに分ける", () => {
+    expect(rows).toHaveLength(8);
+    expect([row("o-a-1").money, row("o-a-1").ship]).toEqual(["入金済み", "梱包済み"]);
+    expect([row("o-a-2").money, row("o-a-2").ship]).toEqual(["入金済み", "確認済み"]);
+    expect([row("o-e-1").money, row("o-e-1").ship]).toEqual(["入金待ち", "確認済み"]);
+    expect([row("o-f-1").money, row("o-f-1").ship]).toEqual(["代引き（お届け時）", "発送済み"]);
+    expect(shipState("代金受取済み")).toBe("発送済み");
+  });
+
+  it("次にやることは1つだけ", () => {
+    expect(row("o-b-1").action?.label).toBe("内容を確認した");
+    expect(row("o-e-1").action?.label).toBe("入金を確認した");
+    expect(row("o-a-2").action?.label).toBe("梱包済みにする");
+    expect(row("o-a-1").action?.label).toBe("送り状を作る");
+    expect(row("o-f-1").action?.label).toBe("代金の受取を確認した");
+    expect(row("o-c-1").action).toBeNull();
+    const confirmed = { ...state, orders: state.orders.map((o) => (o.code === "B" ? { ...o, destinations: o.destinations.map((d) => ({ ...d, status: "確認済み" as const })) } : o)) };
+    expect(workRows(confirmed, DEMO_TODAY).find((r) => r.dest.id === "o-b-1")!.action?.label).toBe("振込のご案内を送る");
+  });
+
+  it("上の件数（デモの今日 7/19）", () => {
+    expect(taskSummary(rows, DEMO_TODAY)).toEqual({ 入金待ち: 1, 梱包待ち: 1, 本日発送: 1, 配達3日以内: 1 });
+    expect(matchesFilter(row("o-a-1"), "本日発送", DEMO_TODAY)).toBe(true);
+    expect(row("o-a-1").urgency).toBe("3日以内");
+    expect(row("o-e-1").urgency).toBeNull();
+    expect(workRows(state, "2026-07-21").find((r) => r.dest.id === "o-a-1")!.urgency).toBe("過ぎている");
+  });
+
+  it("期限が近い順。やることが残っていない発送ずみは下", () => {
+    expect(sortByDue(rows).map((r) => r.dest.id)).toEqual(["o-a-2", "o-a-1", "o-e-1", "o-b-1", "o-d-2", "o-f-1", "o-c-1", "o-d-1"]);
+  });
+
+  it("贈答（のし有り）でしぼれる", () => {
+    expect(rows.filter((r) => matchesFilter(r, "贈答", DEMO_TODAY)).map((r) => r.dest.id).sort()).toEqual(["o-a-1", "o-a-2", "o-d-1", "o-d-2"]);
+  });
+
+  it("発送時期は幅のまま持ち、始まったかだけを見る", () => {
+    expect(inShipSeason(dest("o-a-1"), DEMO_TODAY)).toBe(true); // 桃（ジャムは通年）
+    expect(inShipSeason(dest("o-b-1"), DEMO_TODAY)).toBe(false); // 梨は8月下旬から
+    expect(inShipSeason({ items: [{ productId: "jam", qty: 1 }] }, DEMO_TODAY)).toBeNull();
+    expect(inShipSeason({ items: [{ productId: "ichigo", qty: 1 }] }, "2027-01-10")).toBe(true); // 年をまたぐ
   });
 });

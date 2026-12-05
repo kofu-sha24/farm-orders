@@ -1,4 +1,4 @@
-import { addDays } from "./dates";
+import { addDays, daysBetween } from "./dates";
 import { PRODUCTS } from "./demo-data";
 import type {
   Customer,
@@ -162,14 +162,17 @@ export function statusCounts(orders: Order[]): Record<ShipStatus, number> {
 }
 
 /** 注文全体の入金の状態（振込は注文ごと、代引きは届け先ごとの受取から） */
-export function paymentState(order: Order): "入金前" | "入金待ち" | "入金済み" | "代引き（お届け時）" | "代金受取済み" {
+export type MoneyState = "未案内" | "入金待ち" | "入金済み" | "代引き（お届け時）" | "代金受取済み";
+
+/** お金の状態（注文ごと）。振込は案内→入金、代引きは届け先ごとの代金受取から */
+export function paymentState(order: Order): MoneyState {
   const st = order.destinations.map((d) => d.status);
   if (order.payment === "代引き") return st.every((x) => x === "代金受取済み") ? "代金受取済み" : "代引き（お届け時）";
   const flow = PAYMENT_FLOW.振込;
   const min = Math.min(...st.map((x) => flow.indexOf(x)));
   if (min >= flow.indexOf("入金済み")) return "入金済み";
   if (min >= flow.indexOf("入金待ち")) return "入金待ち";
-  return "入金前";
+  return "未案内";
 }
 
 /** 注文まとめて振込の段階を進める（すべての届け先が今の段階にいるときだけ） */
@@ -625,4 +628,161 @@ export function searchCustomers(s: OrdersState, query: string): CustomerHit[] {
     hits.push({ customer: c, matchedBy, viaDest, lastDate: dates.at(-1) ?? null, orderCount: orders.length + c.history.length });
   }
   return hits.sort((a, b) => (b.lastDate ?? "").localeCompare(a.lastDate ?? ""));
+}
+
+// ───────── 今日やること（受注一覧） ─────────
+
+/** 発送の状態（届け先ごと）。お金の状態とは分けて見せる */
+export type ShipState = "受付" | "確認済み" | "梱包済み" | "発送済み";
+
+export function shipState(s: ShipStatus): ShipState {
+  if (s === "受付") return "受付";
+  if (s === "梱包済み") return "梱包済み";
+  if (s === "発送済み" || s === "代金受取済み") return "発送済み";
+  return "確認済み"; // 確認済み・入金待ち・入金済み（梱包はまだ）
+}
+
+/** 発送時期に入っているか。通年の商品だけなら null（時期の札を出さない） */
+export function inShipSeason(d: Pick<Destination, "items">, today: string): boolean | null {
+  const seasons = d.items.filter((it) => it.qty > 0).map((it) => productOf(it.productId).shipSeason).filter((x) => !!x);
+  if (seasons.length === 0) return null;
+  const md = today.slice(5);
+  return seasons.every((s) => (s.from <= s.to ? s.from <= md && md <= s.to : md >= s.from || md <= s.to));
+}
+
+/** 発送時期の始まり（今日以降でいちばん近い日）。通年の商品だけなら null */
+export function shipSeasonStart(d: Pick<Destination, "items">, today: string): string | null {
+  const starts = d.items
+    .filter((it) => it.qty > 0)
+    .map((it) => productOf(it.productId).shipSeason?.from)
+    .filter((x): x is string => !!x)
+    .map((from) => {
+      const y = Number(today.slice(0, 4));
+      return `${y}-${from}`;
+    });
+  return starts.length ? starts.sort().at(-1)! : null;
+}
+
+export type Urgency = "過ぎている" | "3日以内" | null;
+
+/** 配達希望日までの近さ（まだ発送していない届け先だけ） */
+export function urgencyOf(d: Destination, today: string): Urgency {
+  if (!d.deliveryDate || shipState(d.status) === "発送済み") return null;
+  const left = daysBetween(today, d.deliveryDate);
+  if (left < 0) return "過ぎている";
+  if (left <= 3) return "3日以内";
+  return null;
+}
+
+/** その行で次にやること（1つだけ） */
+export type NextAction =
+  | { kind: "確認"; label: string }
+  | { kind: "案内"; label: string }
+  | { kind: "入金確認"; label: string }
+  | { kind: "梱包"; label: string }
+  | { kind: "送り状"; label: string }
+  | { kind: "代金受取"; label: string }
+  | { kind: "待ち"; label: string }
+  | null;
+
+export function nextAction(order: Order, d: Destination): NextAction {
+  if (d.status === "受付") return { kind: "確認", label: "内容を確認した" };
+  if (order.payment === "振込") {
+    if (canAdvancePayment(order, "入金待ち")) return { kind: "案内", label: "振込のご案内を送る" };
+    if (d.status === "確認済み") return { kind: "待ち", label: "ほかの届け先の確認がすむと、振込のご案内を送れます" };
+    if (d.status === "入金待ち") return { kind: "入金確認", label: "入金を確認した" };
+  }
+  if (readyToPack(order.payment, d.status) && d.status !== "梱包済み") return { kind: "梱包", label: "梱包済みにする" };
+  if (d.status === "梱包済み") return { kind: "送り状", label: "送り状を作る" };
+  if (order.payment === "代引き" && d.status === "発送済み") return { kind: "代金受取", label: "代金の受取を確認した" };
+  return null;
+}
+
+export type WorkRow = {
+  order: Order;
+  dest: Destination;
+  customer: Customer | undefined;
+  /** 注文の中で何か所目か（1から） */
+  index: number;
+  money: MoneyState;
+  ship: ShipState;
+  shipDate: string | null;
+  urgency: Urgency;
+  inSeason: boolean | null;
+  action: NextAction;
+  /** 期限が近い順に並べるための日付（配達希望日 → 発送時期の始まり → 注文日） */
+  due: string;
+};
+
+export function workRows(s: OrdersState, today: string): WorkRow[] {
+  return s.orders.flatMap((o) =>
+    o.destinations.map((d, i) => ({
+      order: o,
+      dest: d,
+      customer: s.customers.find((c) => c.id === o.customerId),
+      index: i + 1,
+      money: paymentState(o),
+      ship: shipState(d.status),
+      shipDate: shipDateFor(d),
+      urgency: urgencyOf(d, today),
+      inSeason: inShipSeason(d, today),
+      action: nextAction(o, d),
+      due: d.deliveryDate ?? shipSeasonStart(d, today) ?? o.receivedAt,
+    })),
+  );
+}
+
+export const WORK_FILTERS = ["すべて", "確認・案内", "入金待ち", "梱包待ち", "発送待ち", "発送済み", "贈答"] as const;
+export type WorkFilter = (typeof WORK_FILTERS)[number] | "本日発送" | "配達3日以内";
+
+export function matchesFilter(r: WorkRow, f: WorkFilter, today: string): boolean {
+  switch (f) {
+    case "すべて":
+      return true;
+    case "確認・案内":
+      return r.action?.kind === "確認" || r.action?.kind === "案内";
+    case "入金待ち":
+      return r.money === "入金待ち";
+    case "梱包待ち":
+      return r.action?.kind === "梱包";
+    case "発送待ち":
+      return r.ship === "梱包済み";
+    case "発送済み":
+      return r.ship === "発送済み";
+    case "贈答":
+      return r.dest.options.noshi !== null;
+    case "本日発送":
+      return r.ship !== "発送済み" && r.shipDate !== null && r.shipDate <= today;
+    case "配達3日以内":
+      return r.urgency !== null;
+  }
+}
+
+/** 画面の上に出す「今日やること」の件数 */
+export function taskSummary(rows: WorkRow[], today: string) {
+  return {
+    入金待ち: new Set(rows.filter((r) => r.money === "入金待ち").map((r) => r.order.id)).size,
+    梱包待ち: rows.filter((r) => matchesFilter(r, "梱包待ち", today)).length,
+    本日発送: rows.filter((r) => matchesFilter(r, "本日発送", today)).length,
+    配達3日以内: rows.filter((r) => matchesFilter(r, "配達3日以内", today)).length,
+  };
+}
+
+/** 期限が近い順。発送ずみ（やることが残っていないもの）は下へ */
+export function sortByDue(rows: WorkRow[]): WorkRow[] {
+  const doneRank = (r: WorkRow) => (r.ship === "発送済み" ? (r.action ? 1 : 2) : 0);
+  return [...rows].sort(
+    (a, b) =>
+      doneRank(a) - doneRank(b) ||
+      a.due.localeCompare(b.due) ||
+      a.order.code.localeCompare(b.order.code) ||
+      a.index - b.index,
+  );
+}
+
+/** 注文日の新しい順（同じ注文の届け先は並べる） */
+export function sortByReceived(rows: WorkRow[]): WorkRow[] {
+  return [...rows].sort(
+    (a, b) => b.order.receivedAt.localeCompare(a.order.receivedAt) || b.order.code.localeCompare(a.order.code) || a.index - b.index,
+  );
 }
