@@ -206,7 +206,7 @@ const ORDERS: Order[] = [
     id: "o-c",
     code: "C",
     channel: "FAX",
-    receivedAt: "2026-06-24",
+    receivedAt: "2025-12-05", // 前のシーズン（年をまたいだ完了済みの注文）
     customerId: "c-kimura",
     payment: "振込",
     memo: "",
@@ -223,6 +223,7 @@ const ORDERS: Order[] = [
           { productId: "jam", qty: 1 },
         ],
         status: "発送済み",
+        doneAt: "2025-12-10",
       }),
     ],
   },
@@ -245,6 +246,7 @@ const ORDERS: Order[] = [
         items: [{ productId: "ringo", qty: 1 }],
         options: { box: false, wrap: false, noshi: { omote: "御歳暮", name: "佐藤" } },
         status: "発送済み",
+        doneAt: "2026-06-22",
       }),
       dest({
         id: "o-d-2",

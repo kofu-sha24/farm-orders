@@ -68,6 +68,8 @@ export type Destination = {
   deliveryDate: string | null; // 配達希望日 "YYYY-MM-DD"
   timeSlot: TimeSlot | null;
   status: ShipStatus;
+  /** 完了した日（発送済み＋入金済み、代引きは代金受取済み）"YYYY-MM-DD" */
+  doneAt?: string;
 };
 
 export type Order = {

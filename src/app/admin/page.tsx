@@ -5,7 +5,18 @@ import { ButtonLink } from "@/components/ui";
 import { WorkRowItem } from "@/components/WorkRowItem";
 import { formatLong } from "@/lib/dates";
 import { DEMO_TODAY } from "@/lib/demo-data";
-import { matchesFilter, sortByDue, sortByReceived, taskSummary, WORK_FILTERS, workRows, type WorkFilter } from "@/lib/orders";
+import {
+  matchesFilter,
+  RECENT_DONE_DAYS,
+  sortByDone,
+  sortByDue,
+  sortByReceived,
+  splitPastDone,
+  taskSummary,
+  WORK_FILTERS,
+  workRows,
+  type WorkFilter,
+} from "@/lib/orders";
 import { useOrders } from "@/lib/store";
 import { CHANNELS, PAYMENTS, type Channel, type Payment } from "@/lib/types";
 
@@ -21,7 +32,11 @@ export default function OrdersPage() {
   const all = workRows(state, TODAY);
   const summary = taskSummary(all, TODAY);
   const base = all.filter((r) => (channel === "all" || r.order.channel === channel) && (payment === "all" || r.order.payment === payment));
-  const rows = (sort === "due" ? sortByDue : sortByReceived)(base.filter((r) => matchesFilter(r, filter, TODAY)));
+  const matched = base.filter((r) => matchesFilter(r, filter, TODAY));
+  // 未完了は年をまたいでも残す。完了は直近30日まで出し、それより前は「完了（過去分）」に畳む。
+  // 「完了」でしぼったときは、過去分も含めて完了した日の新しい順に出す
+  const { shown, past } = filter === "完了" ? { shown: matched, past: [] } : splitPastDone(matched, TODAY);
+  const rows = filter === "完了" ? sortByDone(shown) : (sort === "due" ? sortByDue : sortByReceived)(shown);
   const count = (f: WorkFilter) => base.filter((r) => matchesFilter(r, f, TODAY)).length;
 
   const tile = (f: WorkFilter, label: string, n: number, unit: string, warn = false) => (
@@ -108,7 +123,12 @@ export default function OrdersPage() {
 
       <p className="text-sm text-muted">
         1行に届け先1か所を出しています（{rows.length}か所）。
-        {sort === "due" ? "配達希望日（なければ発送時期の始まり）が近い順で、発送ずみは下にあります。" : "注文日の新しい順です。"}
+        {filter === "完了"
+          ? "完了した日の新しい順です。前のシーズンの分も含みます。"
+          : sort === "due"
+            ? "配達希望日（なければ発送時期の始まり）が近い順で、発送済みは下にあります。"
+            : "注文日の新しい順です。"}
+        {filter !== "完了" && `完了してから${RECENT_DONE_DAYS}日をこえたものは、いちばん下の「完了（過去分）」にまとめています。`}
       </p>
 
       <ul className="flex flex-col gap-3">
@@ -117,6 +137,21 @@ export default function OrdersPage() {
         ))}
         {rows.length === 0 && <p className="text-muted">あてはまる届け先はありません。</p>}
       </ul>
+
+      {past.length > 0 && (
+        <details className="rounded-xl border border-line bg-surface px-3 py-2">
+          <summary className="min-h-11 cursor-pointer py-2 font-bold">
+            完了（過去分）{past.length}か所
+            <span className="ml-2 text-sm font-normal text-muted">完了から{RECENT_DONE_DAYS}日をこえたもの</span>
+          </summary>
+          <p className="mb-2 text-sm text-muted">お客さんごとの過去の注文は、「顧客」からも年をまたいで見られます。</p>
+          <ul className="flex flex-col gap-3 pb-2">
+            {sortByDone(past).map((r) => (
+              <WorkRowItem key={r.dest.id} r={r} today={TODAY} />
+            ))}
+          </ul>
+        </details>
+      )}
     </>
   );
 }

@@ -55,7 +55,7 @@ export default function SettingsPage() {
                   />
                 </div>
                 <p className="pb-2 text-[15px]">
-                  受付ずみ <b className="tabular-nums">{orderedCount(state, p.id)}</b>箱
+                  受付済み <b className="tabular-nums">{orderedCount(state, p.id)}</b>箱
                   {left !== null && (
                     <span className={left <= 5 ? "ml-2 font-bold text-short" : "ml-2"}>{left === 0 ? "受付終了" : `あと${left}箱`}</span>
                   )}
