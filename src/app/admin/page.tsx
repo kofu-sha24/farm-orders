@@ -34,10 +34,10 @@ export default function OrdersPage() {
   const base = all.filter((r) => (channel === "all" || r.order.channel === channel) && (payment === "all" || r.order.payment === payment));
   const matched = base.filter((r) => matchesFilter(r, filter, TODAY));
   // 未完了は年をまたいでも残す。完了は直近30日まで出し、それより前は「完了（過去分）」に畳む。
-  // 「完了」でしぼったときは、過去分も含めて完了した日の新しい順に出す
-  const { shown, past } = filter === "完了" ? { shown: matched, past: [] } : splitPastDone(matched, TODAY);
+  // 「完了（30日以内）」チップも同じ分け方で、過去分は下の折りたたみに残す
+  const { shown, past } = splitPastDone(matched, TODAY);
   const rows = filter === "完了" ? sortByDone(shown) : (sort === "due" ? sortByDue : sortByReceived)(shown);
-  const count = (f: WorkFilter) => base.filter((r) => matchesFilter(r, f, TODAY)).length;
+  const count = (f: WorkFilter) => splitPastDone(base.filter((r) => matchesFilter(r, f, TODAY)), TODAY).shown.length;
 
   const tile = (f: WorkFilter, label: string, n: number, unit: string, warn = false) => (
     <button
@@ -87,13 +87,13 @@ export default function OrdersPage() {
         </div>
       </section>
 
-      <div className="-mx-4 flex gap-2 overflow-x-auto px-4 pb-1" role="group" aria-label="しぼりこみ">
+      <div className="flex flex-wrap gap-2" role="group" aria-label="しぼりこみ">
         {WORK_FILTERS.map((f) =>
           pill(
             filter === f,
             () => setFilter(f),
             <>
-              {f === "贈答" ? "贈答（のし有り）" : f}
+              {f === "贈答" ? "贈答（のし有り）" : f === "完了" ? `完了（${RECENT_DONE_DAYS}日以内）` : f}
               {f !== "すべて" && <span className="ml-1 tabular-nums">{count(f)}</span>}
             </>,
             f,
@@ -121,15 +121,23 @@ export default function OrdersPage() {
         </div>
       </details>
 
-      <p className="text-sm text-muted">
-        1行に届け先1か所を出しています（{rows.length}か所）。
-        {filter === "完了"
-          ? "完了した日の新しい順です。前のシーズンの分も含みます。"
-          : sort === "due"
-            ? "配達希望日（なければ発送時期の始まり）が近い順で、発送済みは下にあります。"
-            : "注文日の新しい順です。"}
-        {filter !== "完了" && `完了してから${RECENT_DONE_DAYS}日をこえたものは、いちばん下の「完了（過去分）」にまとめています。`}
-      </p>
+      <details className="text-sm text-muted">
+        <summary className="cursor-pointer">
+          {filter === "完了"
+            ? `完了して${RECENT_DONE_DAYS}日以内の届け先です（${rows.length}か所）。`
+            : `届け先ごとに1行、${sort === "due" ? "期限が近い順" : "注文日の新しい順"}。完了したものは下にまとめています。`}
+          <span className="ml-1 underline">くわしく</span>
+        </summary>
+        <p className="mt-1">
+          1行に届け先1か所を出しています（{rows.length}か所）。
+          {filter === "完了"
+            ? "完了した日の新しい順です。"
+            : sort === "due"
+              ? "配達希望日（なければ発送時期の始まり）が近い順で、発送済みは下にあります。"
+              : "注文日の新しい順です。"}
+          完了してから{RECENT_DONE_DAYS}日をこえたものは、いちばん下の「完了（過去分）」にまとめています。
+        </p>
+      </details>
 
       <ul className="flex flex-col gap-3">
         {rows.map((r) => (
