@@ -31,6 +31,15 @@ import {
   sortByDue,
   taskSummary,
   workRows,
+  lastOrderOf,
+  lookupPostal,
+  missingForOrder,
+  orderReadback,
+  orderedCount,
+  remainingOf,
+  setCatalog,
+  setDestShipWindow,
+  shipWindowOf,
 } from "./orders";
 
 const state = createDemoState();
@@ -347,5 +356,70 @@ describe("今日やること（受注一覧）", () => {
     expect(inShipSeason(dest("o-b-1"), DEMO_TODAY)).toBe(false); // 梨は8月下旬から
     expect(inShipSeason({ items: [{ productId: "jam", qty: 1 }] }, DEMO_TODAY)).toBeNull();
     expect(inShipSeason({ items: [{ productId: "ichigo", qty: 1 }] }, "2027-01-10")).toBe(true); // 年をまたぐ
+  });
+});
+
+describe("受注登録（電話で聞きながら）", () => {
+  it("郵便番号から市区まで（全角・ハイフンなしでも）", () => {
+    expect(lookupPostal("530-0001")).toBe("大阪府大阪市北区");
+    expect(lookupPostal("５３００００１")).toBe("大阪府大阪市北区");
+    expect(lookupPostal("530")).toBeNull();
+    expect(lookupPostal("999-9999")).toBeNull();
+  });
+  it("前回の注文は、いちばん新しいもの", () => {
+    expect(lastOrderOf(state, "c-sato")?.code).toBe("D");
+    expect(lastOrderOf(state, "nobody")).toBeNull();
+  });
+  it("足りないものを数える", () => {
+    const d = { ...order("B").destinations[0] };
+    expect(missingForOrder({ name: "", phone: "" }, [{ ...d, items: [], address: "" }], true)).toEqual([
+      "注文者の名前",
+      "注文者の電話番号",
+      "届け先の商品",
+      "届け先の住所",
+    ]);
+    expect(missingForOrder({ name: "高橋 里奈", phone: "" }, [d], false)).toEqual([]);
+  });
+  it("読み上げのまとめ（注文A）", () => {
+    const r = orderReadback("山田 花子", order("A").destinations, "振込", PRICING, ISSUER);
+    expect(r.total).toBe(16000);
+    expect(r.lines[0]).toBe("山田 花子様のご注文です。");
+    expect(r.lines[1]).toContain("田中 一郎様へ");
+    expect(r.lines[1]).toContain("配達希望 7月20日 午前中");
+    expect(r.lines.at(-1)).toContain("ご入金を確認してから発送します");
+    const f = orderReadback("木村 浩二", order("F").destinations, "代引き", PRICING, ISSUER);
+    expect(f.total).toBe(5330);
+    expect(f.breakdown.find((b) => b.label === "代引き手数料")?.amount).toBe(330);
+  });
+});
+
+describe("商品の設定（発送時期のめど・受付上限）", () => {
+  it("受付上限まであと何箱か（桃 秀品は上限20・想定）", () => {
+    expect(orderedCount(state, "momo-best")).toBe(2);
+    expect(remainingOf(state, "momo-best")).toBe(18);
+    expect(remainingOf(state, "jam")).toBeNull();
+  });
+  it("設定を変えても、もう受けた注文の発送時期は変わらない。新しい注文には新しい時期", () => {
+    const changed = setCatalog(state, "momo-best", { shipWindow: "7月上旬〜7月下旬ごろ" });
+    expect(shipWindowOf(changed.orders.find((o) => o.code === "A")!.destinations[1])).toEqual(["7月中旬〜8月上旬ごろ"]);
+    const r = addOrder(
+      changed,
+      {
+        channel: "電話",
+        payment: "振込",
+        receivedAt: "2026-07-19",
+        customerId: "c-yamada",
+        newCustomer: null,
+        destinations: [{ ...order("A").destinations[1], items: [{ productId: "momo-best", qty: 1 }] }],
+        memo: "",
+      },
+      () => "x",
+    );
+    expect(shipWindowOf(r.order.destinations[0])).toEqual(["7月上旬〜7月下旬ごろ"]);
+  });
+  it("この注文だけ時期を直せる", () => {
+    const s2 = setDestShipWindow(state, "o-e-1", "8月中旬ごろ（天候で遅れ）");
+    expect(shipWindowOf(s2.orders.find((o) => o.code === "E")!.destinations[0])).toEqual(["8月中旬ごろ（天候で遅れ）"]);
+    expect(shipWindowOf(dest("o-e-1"))).toEqual(["7月中旬〜8月上旬ごろ"]);
   });
 });
