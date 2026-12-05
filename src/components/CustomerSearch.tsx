@@ -31,7 +31,7 @@ export function CustomerSearch({
   return (
     <div className="flex flex-col gap-2">
       <label htmlFor="customer-search" className="text-sm text-muted">
-        顧客台帳から探す（名前・ひらがな・電話番号の一部・住所・前に送った相手の名前）
+        電話番号（下4けたでも）か名前で探す。ひらがな・住所・前に送った相手の名前でも探せます
       </label>
       <input
         id="customer-search"
@@ -69,6 +69,7 @@ export function CustomerSearch({
                   {h.lastDate ? `前回 ${dateText(h.lastDate)}・これまで${h.orderCount}回` : "まだ注文なし"}
                   {h.viaDest.length > 0 && <b className="ml-2 text-foreground">{h.viaDest.join("・")}様へ送ったことあり</b>}
                 </span>
+                <span className="mt-1 font-bold text-primary">この人で注文する →</span>
               </button>
             </li>
           ))}
@@ -78,7 +79,7 @@ export function CustomerSearch({
                 onNew(query.trim());
                 setQuery("");
               }} className="text-[15px] text-primary underline">
-              ＋ 新しいお客さんとして入力する
+              見つからないので、新しい注文者として入れる
             </button>
           </li>
         </ul>

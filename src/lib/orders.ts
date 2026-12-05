@@ -786,3 +786,114 @@ export function sortByReceived(rows: WorkRow[]): WorkRow[] {
     (a, b) => b.order.receivedAt.localeCompare(a.order.receivedAt) || b.order.code.localeCompare(a.order.code) || a.index - b.index,
   );
 }
+
+// ───────── 受注登録（電話で聞きながら入れる） ─────────
+
+/**
+ * 郵便番号の上3けたから、都道府県と市区までを出す（デモ用の小さな表・想定）。
+ * 本番は日本郵便の郵便番号データをアプリの中に持ち、外のサービスには問い合わせない
+ * （お客さんの情報を外に出さないため）。
+ */
+const POSTAL_DEMO: Record<string, string> = {
+  "060": "北海道札幌市中央区",
+  "100": "東京都千代田区",
+  "150": "東京都渋谷区",
+  "160": "東京都新宿区",
+  "220": "神奈川県横浜市西区",
+  "260": "千葉県千葉市中央区",
+  "300": "茨城県つくば市",
+  "330": "埼玉県さいたま市浦和区",
+  "360": "埼玉県熊谷市",
+  "368": "埼玉県秩父市",
+  "400": "山梨県甲府市",
+  "460": "愛知県名古屋市中区",
+  "530": "大阪府大阪市北区",
+  "600": "京都府京都市下京区",
+  "650": "兵庫県神戸市中央区",
+  "700": "岡山県岡山市北区",
+  "730": "広島県広島市中区",
+  "760": "香川県高松市",
+  "810": "福岡県福岡市中央区",
+  "890": "鹿児島県鹿児島市",
+  "900": "沖縄県那覇市",
+  "920": "石川県金沢市",
+  "950": "新潟県新潟市中央区",
+  "980": "宮城県仙台市青葉区",
+};
+
+/** 郵便番号（全角・ハイフンありも可）から住所の頭。7けたそろっていて、表にあるときだけ */
+export function lookupPostal(postal: string): string | null {
+  const digits = postal.replace(/[０-９]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0)).replace(/\D/g, "");
+  if (digits.length !== 7) return null;
+  return POSTAL_DEMO[digits.slice(0, 3)] ?? null;
+}
+
+/** そのお客さんの、アプリに入っているいちばん新しい注文（「前回と同じ注文」に使う） */
+export function lastOrderOf(s: OrdersState, customerId: string): Order | null {
+  return s.orders.filter((o) => o.customerId === customerId).sort((a, b) => b.receivedAt.localeCompare(a.receivedAt) || b.code.localeCompare(a.code))[0] ?? null;
+}
+
+type DraftDest = Omit<Destination, "id" | "status">;
+
+/** 登録前に足りないもの（やさしく数えて出す） */
+export function missingForOrder(
+  orderer: { name: string; phone: string },
+  dests: DraftDest[],
+  needPhone: boolean,
+): string[] {
+  const out: string[] = [];
+  if (!orderer.name.trim()) out.push("注文者の名前");
+  if (needPhone && !orderer.phone.trim()) out.push("注文者の電話番号");
+  dests.forEach((d, i) => {
+    const n = dests.length > 1 ? `届け先${i + 1}の` : "届け先の";
+    if (d.items.length === 0) out.push(`${n}商品`);
+    if (!d.name.trim()) out.push(`${n}名前`);
+    if (!d.address.trim()) out.push(`${n}住所`);
+  });
+  return out;
+}
+
+/** 電話口で読み上げて確かめるための、注文のまとめ */
+export function orderReadback(
+  ordererName: string,
+  dests: DraftDest[],
+  payment: Payment,
+  pricing: Pricing,
+  issuer: Pick<Issuer, "payDays">,
+): { lines: string[]; total: number; breakdown: { label: string; amount: number }[] } {
+  const lines: string[] = [`${ordererName}様のご注文です。`];
+  const sum = { goods: 0, options: 0, ambientFee: 0, coolFee: 0, codFee: 0 };
+  dests.forEach((d, i) => {
+    const c = calcDestination(d, pricing, payment);
+    sum.goods += c.goods;
+    sum.options += c.options;
+    sum.ambientFee += c.ambientFee;
+    sum.coolFee += c.coolFee;
+    sum.codFee += c.codFee;
+    const head = dests.length > 1 ? `${i + 1}. ` : "";
+    const items = d.items.map((it) => `${productOf(it.productId).name}×${it.qty}`).join("、");
+    const opts = optionLabels({ ...d, id: "", status: "受付" });
+    const when = d.deliveryDate || d.timeSlot ? `配達希望 ${[d.deliveryDate ? formatMd(d.deliveryDate) : "日付指定なし", d.timeSlot ?? ""].filter(Boolean).join(" ")}` : "配達日の指定なし";
+    lines.push(
+      `${head}${d.name}様へ（${d.address}）: ${items}${opts.length ? `、${opts.join("・")}` : ""}。${when}。発送予定 ${shipWindowOf(d).join("／")}。小計 ${yen(c.subtotal)}。`,
+    );
+  });
+  const breakdown = [
+    { label: "商品", amount: sum.goods },
+    { label: "オプション", amount: sum.options },
+    { label: "常温の送料", amount: sum.ambientFee },
+    { label: "クールの送料", amount: sum.coolFee },
+    { label: "代引き手数料", amount: sum.codFee },
+  ].filter((b) => b.amount > 0 || b.label === "商品");
+  const total = breakdown.reduce((n, b) => n + b.amount, 0);
+  lines.push(
+    payment === "振込"
+      ? `合計 ${yen(total)}（税込・送料込み）です。お支払いは銀行振込です。内容を確かめてから振込先をご案内しますので、${issuer.payDays}日以内にお振込みください。ご入金を確認してから発送します。`
+      : `合計 ${yen(total)}（税込・送料・代引き手数料込み）です。お支払いは代引きで、お届けのときに配送業者へお支払いください。`,
+  );
+  return { lines, total, breakdown };
+}
+
+function formatMd(date: string): string {
+  return `${Number(date.slice(5, 7))}月${Number(date.slice(8, 10))}日`;
+}
