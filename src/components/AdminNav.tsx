@@ -23,6 +23,13 @@ export function AdminNav() {
           {FARM_NAME}
           <span className="ml-2 text-sm font-normal">直販の受注</span>
         </Link>
+        <Link
+          href="/admin/settings"
+          aria-current={path.startsWith("/admin/settings") ? "page" : undefined}
+          className={`rounded-md border px-2.5 py-1 text-sm ${path.startsWith("/admin/settings") ? "border-white bg-white/20 font-bold" : "border-white/60"}`}
+        >
+          設定
+        </Link>
       </div>
       <nav className="mx-auto flex max-w-3xl px-1" aria-label="メニュー">
         {TABS.map(([href, label]) => (

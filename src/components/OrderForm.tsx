@@ -1,13 +1,14 @@
 "use client";
 
-import { useState } from "react";
-import { DEMO_TODAY, ISSUER, PRICING, PRODUCTS } from "@/lib/demo-data";
+import { useEffect, useState } from "react";
+import { DEMO_TODAY, ISSUER, PRICING, PRODUCTS, STAFF } from "@/lib/demo-data";
 import {
   addOrder,
   calcDestination,
   codAllowed,
   lastOrderOf,
   lookupPostal,
+  remainingOf,
   missingForOrder,
   orderReadback,
   productOf,
@@ -48,6 +49,7 @@ type DestDraft = Person & {
   noshiName: string;
   deliveryDate: string;
   timeSlot: TimeSlot | "";
+  windowOverride: string; // この注文だけ発送時期のめどを変えるとき（空なら設定どおり）
 };
 
 const EMPTY_PERSON: Person = { name: "", phone: "", postal: "", address: "" };
@@ -67,6 +69,7 @@ function newDest(key: number, same: boolean): DestDraft {
     noshiName: "",
     deliveryDate: "",
     timeSlot: "",
+    windowOverride: "",
   };
 }
 
@@ -106,7 +109,7 @@ function makeId(): string {
 }
 
 /** 下書きから、保存する届け先の形にする（注文者と同じなら、注文者の名前・住所を使う） */
-function toDestination(d: DestDraft, orderer: Person): Omit<Destination, "id" | "status"> {
+function toDestination(d: DestDraft, orderer: Person, catalog: OrdersState["catalog"]): Omit<Destination, "id" | "status"> {
   const p = d.same ? orderer : d;
   const auto = regionFromAddress(p.address);
   return {
@@ -115,11 +118,47 @@ function toDestination(d: DestDraft, orderer: Person): Omit<Destination, "id" | 
     postal: p.postal.trim(),
     address: p.address.trim(),
     region: d.regionTouched || !auto ? d.region : auto,
-    items: PRODUCTS.filter((x) => (d.qty[x.id] ?? 0) > 0).map((x) => ({ productId: x.id, qty: d.qty[x.id] })),
+    items: PRODUCTS.filter((x) => (d.qty[x.id] ?? 0) > 0).map((x) => ({
+      productId: x.id,
+      qty: d.qty[x.id],
+      shipWindow: d.windowOverride.trim() || catalog[x.id]?.shipWindow || x.shipWindow,
+    })),
     options: { box: d.box, wrap: d.wrap, noshi: d.noshi ? { omote: d.omote, name: d.noshiName.trim() } : null },
     deliveryDate: d.deliveryDate || null,
     timeSlot: d.timeSlot || null,
   };
+}
+
+const DRAFT_KEY = "farm-orders:draft";
+const STAFF_KEY = "farm-orders:staff";
+
+type Draft = {
+  channel: Channel;
+  receivedAt: string;
+  customerId: string;
+  person: Person;
+  dests: DestDraft[];
+  memo: string;
+  paymentChoice: Payment;
+};
+
+function readDraft(): Draft | null {
+  try {
+    const raw = localStorage.getItem(DRAFT_KEY);
+    const d = raw ? (JSON.parse(raw) as Draft) : null;
+    return d && Array.isArray(d.dests) && d.dests.length > 0 && d.person ? d : null;
+  } catch {
+    return null;
+  }
+}
+
+function draftHasContent(d: Draft): boolean {
+  return (
+    d.person.name.trim() !== "" ||
+    d.person.phone.trim() !== "" ||
+    d.memo.trim() !== "" ||
+    d.dests.some((x) => x.name.trim() !== "" || Object.values(x.qty).some((q) => q > 0))
+  );
 }
 
 /** 前の注文から、届け先の下書きを作る（配達希望日は毎年ちがうので空にする） */
@@ -163,6 +202,40 @@ export function OrderForm({ mode, onDone }: { mode: "admin" | "customer"; onDone
   const [paymentChoice, setPaymentChoice] = useState<Payment>("振込");
   const [step, setStep] = useState<"input" | "confirm">("input");
   const [copied, setCopied] = useState("");
+  const [takenBy, setTakenBy] = useState<string>(STAFF[0]);
+  // 書きかけの下書き（電話が切れても消えないように、ブラウザに自動で残す）。見つかったら、続けるか聞くまで上書きしない
+  const [draftFound, setDraftFound] = useState<Draft | null>(null);
+  const [draftReady, setDraftReady] = useState(false);
+
+  useEffect(() => {
+    if (mode !== "admin") return;
+    const d = readDraft();
+    if (d && draftHasContent(d)) setDraftFound(d);
+    else setDraftReady(true);
+    try {
+      const who = localStorage.getItem(STAFF_KEY);
+      if (who && (STAFF as readonly string[]).includes(who)) setTakenBy(who);
+    } catch {}
+  }, [mode]);
+
+  useEffect(() => {
+    if (mode !== "admin" || !draftReady) return;
+    const d: Draft = { channel, receivedAt, customerId, person, dests, memo, paymentChoice };
+    try {
+      if (draftHasContent(d)) localStorage.setItem(DRAFT_KEY, JSON.stringify(d));
+      else localStorage.removeItem(DRAFT_KEY);
+    } catch {}
+  }, [mode, draftReady, channel, receivedAt, customerId, person, dests, memo, paymentChoice]);
+
+  function restoreDraft(d: Draft) {
+    setChannel(d.channel);
+    setReceivedAt(d.receivedAt);
+    setCustomerId(state.customers.some((c) => c.id === d.customerId) ? d.customerId : "");
+    setPerson(d.person);
+    setDests(d.dests.map((x) => ({ ...newDest(x.key, x.same), ...x })));
+    setMemo(d.memo);
+    setPaymentChoice(d.paymentChoice);
+  }
 
   const existing = state.customers.find((c) => c.id === customerId);
   const orderer: Person = person;
@@ -175,11 +248,15 @@ export function OrderForm({ mode, onDone }: { mode: "admin" | "customer"; onDone
   const lastOrder = existing ? lastOrderText(state, existing.id) : null;
   const previous = existing ? lastOrderOf(state, existing.id) : null;
 
-  const finals = dests.map((d) => toDestination(d, orderer));
+  const finals = dests.map((d) => toDestination(d, orderer, state.catalog));
   // 代引きは、届け先がすべて注文者の自宅のときだけ（贈答品は受け取る人が払うことになるため）
   const codOk = dests.every((d, i) => d.same || (finals[i].address.trim() !== "" && codAllowed(orderer, [finals[i]])));
   const payment: Payment = paymentChoice === "代引き" && !codOk ? "振込" : paymentChoice;
-  const missing = missingForOrder(orderer, finals, mode === "customer");
+  const overLimit = PRODUCTS.filter((p) => {
+    const left = remainingOf(state, p.id);
+    return left !== null && dests.reduce((n, x) => n + (x.qty[p.id] ?? 0), 0) > left;
+  }).map((p) => `${p.name}の数（あと${remainingOf(state, p.id)}箱まで）`);
+  const missing = [...missingForOrder(orderer, finals, mode === "customer"), ...overLimit];
   const readback = orderReadback(orderer.name.trim(), finals, payment, PRICING, ISSUER);
   const sum = (label: string) => readback.breakdown.find((b) => b.label === label)?.amount ?? 0;
 
@@ -213,13 +290,20 @@ export function OrderForm({ mode, onDone }: { mode: "admin" | "customer"; onDone
           },
           destinations: finals,
           memo: memo.trim(),
+          ...(mode === "admin" ? { takenBy, createdAt: new Date().toISOString() } : {}),
         },
         makeId,
       );
       created = r.order;
       return r.state;
     });
-    if (created) onDone(created);
+    if (created) {
+      try {
+        localStorage.removeItem(DRAFT_KEY);
+        if (mode === "admin") localStorage.setItem(STAFF_KEY, takenBy);
+      } catch {}
+      onDone(created);
+    }
   }
 
   if (step === "confirm") {
@@ -274,6 +358,40 @@ export function OrderForm({ mode, onDone }: { mode: "admin" | "customer"; onDone
 
   return (
     <form onSubmit={toConfirm} className="flex flex-col gap-5 text-[16px]" noValidate>
+      {draftFound && (
+        <div role="status" className="flex flex-col gap-2 rounded-xl border-2 border-demo-line bg-demo p-4 text-demo-ink">
+          <p>
+            書きかけの注文があります（{draftFound.person.name.trim() || "名前なし"}
+            {draftFound.dests.length > 1 ? `・届け先${draftFound.dests.length}か所` : ""}）。続きから入れますか？
+          </p>
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              className={btn.main}
+              onClick={() => {
+                restoreDraft(draftFound);
+                setDraftFound(null);
+                setDraftReady(true);
+              }}
+            >
+              続きから入れる
+            </button>
+            <button
+              type="button"
+              className={btn.sub}
+              onClick={() => {
+                try {
+                  localStorage.removeItem(DRAFT_KEY);
+                } catch {}
+                setDraftFound(null);
+                setDraftReady(true);
+              }}
+            >
+              捨てて新しく入れる
+            </button>
+          </div>
+        </div>
+      )}
       <fieldset className={sectionCls}>
         <legend className={legendCls}>{mode === "admin" ? "① 注文者" : "① ご注文者さま"}</legend>
         {existing ? (
@@ -356,14 +474,24 @@ export function OrderForm({ mode, onDone }: { mode: "admin" | "customer"; onDone
               <ul className="flex flex-col divide-y divide-line rounded-lg border border-line">
                 {PRODUCTS.map((p) => {
                   const q = d.qty[p.id] ?? 0;
+                  // ほかの届け先でこの下書きに入れた数も引いて、あと何箱受けられるか
+                  const left = remainingOf(state, p.id);
+                  const inDraft = dests.reduce((n, x) => n + (x.qty[p.id] ?? 0), 0);
+                  const leftNow = left === null ? null : left - inDraft;
+                  const win = state.catalog[p.id]?.shipWindow ?? p.shipWindow;
                   return (
                     <li key={p.id} className={`flex items-center gap-2 px-3 py-2 ${q > 0 ? "bg-ok-bg" : ""}`}>
                       <span className="flex-1">
                         <span className="text-[16px]">{p.name}</span>
                         <span className={`ml-1.5 whitespace-nowrap rounded px-1 text-[12px] ${p.temp === "クール" ? "bg-ok-bg text-ok-ink" : "bg-track"}`}>{p.temp}</span>
                         <span className="block text-[14px] text-muted">
-                          {yen(p.price)}・発送予定 {p.shipWindow}
+                          {yen(p.price)}・発送予定 {win}
                         </span>
+                        {leftNow !== null && (
+                          <span className={`block text-[14px] font-bold ${leftNow <= 0 ? "text-short" : leftNow <= 5 ? "text-short" : "text-muted"}`}>
+                            {left === 0 ? "今シーズンの受付は終わりました" : leftNow <= 0 ? "受付上限に達しました" : `あと${leftNow}箱で受付終了`}
+                          </span>
+                        )}
                       </span>
                       <button type="button" aria-label={`${p.name}を1つ減らす`} className="size-12 shrink-0 rounded-lg border-2 border-muted text-xl disabled:opacity-30" disabled={q === 0} onClick={() => patch(d.key, { qty: { ...d.qty, [p.id]: q - 1 } })}>
                         −
@@ -371,7 +499,7 @@ export function OrderForm({ mode, onDone }: { mode: "admin" | "customer"; onDone
                       <span className="w-7 text-center text-lg font-bold tabular-nums" aria-live="polite">
                         {q}
                       </span>
-                      <button type="button" aria-label={`${p.name}を1つ増やす`} className="size-12 shrink-0 rounded-lg border-2 border-primary text-xl text-primary" onClick={() => patch(d.key, { qty: { ...d.qty, [p.id]: q + 1 } })}>
+                      <button type="button" aria-label={`${p.name}を1つ増やす`} className="size-12 shrink-0 rounded-lg border-2 border-primary text-xl text-primary disabled:opacity-30" disabled={leftNow !== null && leftNow <= 0} onClick={() => patch(d.key, { qty: { ...d.qty, [p.id]: q + 1 } })}>
                         ＋
                       </button>
                     </li>
@@ -467,7 +595,23 @@ export function OrderForm({ mode, onDone }: { mode: "admin" | "customer"; onDone
 
             <div className="flex flex-col gap-1">
               <span className="font-bold">配達希望</span>
-              {fin.items.length > 0 && <p className="text-sm text-muted">発送の時期のめど: {[...new Set(fin.items.map((it) => productOf(it.productId).shipWindow))].join("／")}（天候で前後します）</p>}
+              {fin.items.length > 0 && (
+                <div className="flex flex-col gap-1 rounded-lg bg-background px-3 py-2">
+                  <p className="text-[15px]">
+                    発送の時期のめど: <b>{[...new Set(fin.items.map((it) => it.shipWindow))].join("／")}</b>
+                    <span className="text-sm text-muted">（天候で前後します）</span>
+                  </p>
+                  <Field label="この注文だけ時期を変えるとき（例: 今年は1週間早く 7月上旬〜7月下旬ごろ）" htmlFor={`window-${d.key}`}>
+                    <input
+                      id={`window-${d.key}`}
+                      className={inputCls}
+                      placeholder="空なら設定どおり"
+                      value={d.windowOverride}
+                      onChange={(e) => patch(d.key, { windowOverride: e.target.value })}
+                    />
+                  </Field>
+                </div>
+              )}
               <div className="grid grid-cols-2 gap-3">
                 <Field label="配達希望日" htmlFor={`date-${d.key}`}>
                   <input id={`date-${d.key}`} type="date" className={inputCls} value={d.deliveryDate} onChange={(e) => patch(d.key, { deliveryDate: e.target.value })} />
@@ -591,6 +735,22 @@ export function OrderForm({ mode, onDone }: { mode: "admin" | "customer"; onDone
                   {c}
                 </label>
               ))}
+            </div>
+            <div className="flex flex-col gap-1">
+              <span className="text-sm text-muted">受けた人（次からもこの人が選ばれます）</span>
+              <div className="flex flex-wrap gap-2" role="radiogroup" aria-label="受けた人">
+                {STAFF.map((n) => (
+                  <label
+                    key={n}
+                    className={`flex min-h-11 cursor-pointer items-center rounded-lg border-2 px-3 text-[15px] ${
+                      takenBy === n ? "border-primary bg-ok-bg font-bold" : "border-line"
+                    }`}
+                  >
+                    <input type="radio" name="takenBy" value={n} checked={takenBy === n} onChange={() => setTakenBy(n)} className="sr-only" />
+                    {n}
+                  </label>
+                ))}
+              </div>
             </div>
             <Field label="受付日" htmlFor="receivedAt">
               <input id="receivedAt" type="date" className={inputCls} value={receivedAt} onChange={(e) => setReceivedAt(e.target.value)} />

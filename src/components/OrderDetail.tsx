@@ -5,10 +5,10 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { formatLong } from "@/lib/dates";
 import { PRICING } from "@/lib/demo-data";
-import { calcDestination, orderTotal, parcelsOf, paymentState, removeOrder, yen } from "@/lib/orders";
+import { calcDestination, orderTotal, parcelsOf, paymentState, removeOrder, setDestShipWindow, shipWindowOf, yen } from "@/lib/orders";
 import { useOrders } from "@/lib/store";
 import { DestRow, PaymentActions } from "./OrderCard";
-import { btn, Card, ChannelChip, Notice, StatusChip } from "./ui";
+import { btn, Card, ChannelChip, inputCls, Notice, StatusChip } from "./ui";
 
 export function OrderDetail({ id, created }: { id: string; created: boolean }) {
   const [state, update] = useOrders();
@@ -36,6 +36,12 @@ export function OrderDetail({ id, created }: { id: string; created: boolean }) {
         <ChannelChip channel={order.channel} />
         <ChannelChip channel={order.payment} />
         <span className="text-sm text-muted">{formatLong(order.receivedAt)} 注文</span>
+        {order.takenBy && (
+          <span className="w-full text-sm text-muted">
+            受けた人: {order.takenBy}
+            {order.createdAt && `（登録 ${new Date(order.createdAt).toLocaleString("ja-JP", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" })}）`}
+          </span>
+        )}
         <Link href="/admin" className="ml-auto text-sm underline">
           受注一覧へ
         </Link>
@@ -65,6 +71,7 @@ export function OrderDetail({ id, created }: { id: string; created: boolean }) {
             <ul>
               <DestRow order={order} d={d} />
             </ul>
+            {d.status !== "発送済み" && d.status !== "代金受取済み" && <ShipWindowEditor destId={d.id} current={shipWindowOf(d).join("／")} />}
             <dl className="grid grid-cols-[1fr_auto] gap-x-4 rounded-lg bg-background p-3 text-[15px] tabular-nums">
               <dt>商品（常温 {yen(c.ambientGoods)}・クール {yen(c.coolGoods)}）</dt>
               <dd className="text-right">{yen(c.goods)}</dd>
@@ -139,5 +146,51 @@ export function OrderDetail({ id, created }: { id: string; created: boolean }) {
         )}
       </div>
     </>
+  );
+}
+
+/** この届け先の発送時期のめどを、この注文だけ直す（天候で遅れる・早まるとき） */
+function ShipWindowEditor({ destId, current }: { destId: string; current: string }) {
+  const [, update] = useOrders();
+  const [editing, setEditing] = useState(false);
+  const [text, setText] = useState(current);
+  if (!editing)
+    return (
+      <p className="text-[15px]">
+        <button
+          type="button"
+          className="text-sm text-primary underline"
+          onClick={() => {
+            setText(current);
+            setEditing(true);
+          }}
+        >
+          発送予定をこの注文だけ直す（天候で前後するとき）
+        </button>
+      </p>
+    );
+  return (
+    <div className="flex flex-col gap-2 rounded-lg bg-background p-3">
+      <label htmlFor={`win-${destId}`} className="text-sm text-muted">
+        発送時期のめど（直したら、お客さんにも連絡してください）
+      </label>
+      <input id={`win-${destId}`} className={inputCls} value={text} onChange={(e) => setText(e.target.value)} />
+      <div className="flex gap-2">
+        <button
+          type="button"
+          className={btn.main}
+          disabled={!text.trim()}
+          onClick={() => {
+            update((s) => setDestShipWindow(s, destId, text.trim()));
+            setEditing(false);
+          }}
+        >
+          直す
+        </button>
+        <button type="button" className={btn.sub} onClick={() => setEditing(false)}>
+          やめる
+        </button>
+      </div>
+    </div>
   );
 }

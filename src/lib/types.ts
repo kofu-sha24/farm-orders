@@ -41,7 +41,14 @@ export type Product = {
   shipSeason?: { from: string; to: string };
 };
 
-export type Item = { productId: string; qty: number };
+/**
+ * shipWindow: 注文を受けた時点の発送時期のめど（スナップショット）。
+ * あとで設定を変えても、お客さんに伝えた時期は変わらない。注文ごとに直すこともできる
+ */
+export type Item = { productId: string; qty: number; shipWindow?: string };
+
+/** 商品ごとの設定（シーズン前に見直す）。発送時期のめどと、今シーズンの受付上限 */
+export type CatalogEntry = { shipWindow: string; limit: number | null };
 
 export type GiftOptions = {
   box: boolean; // 化粧箱
@@ -72,6 +79,8 @@ export type Order = {
   destinations: Destination[];
   payment: Payment;
   memo: string;
+  takenBy?: string; // 受けた人（家族・スタッフ）
+  createdAt?: string; // 登録した日時（ISO）
 };
 
 /** 顧客台帳。過去の注文（アプリを使う前の記録）も持てる */
@@ -109,4 +118,5 @@ export type OrdersState = {
   orders: Order[];
   customers: Customer[];
   nextCode: number; // 次の注文番号（A=0）
+  catalog: Record<string, CatalogEntry>;
 };

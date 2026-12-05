@@ -1,4 +1,4 @@
-import type { Customer, Destination, GiftOptions, Issuer, Order, OrdersState, Pricing, Product } from "./types";
+import type { CatalogEntry, Customer, Destination, GiftOptions, Issuer, Order, OrdersState, Pricing, Product } from "./types";
 
 /**
  * デモ用の架空データ。農園・人・住所・電話番号・価格・送料はすべて架空の想定で、
@@ -15,6 +15,9 @@ export const DEMO_YEAR = 2026;
  * 「本日発送」「配達希望まであと何日」を計算する。本番では実際の今日にする。
  */
 export const DEMO_TODAY = "2026-07-19";
+
+/** 注文を受ける家族・スタッフ（架空・想定） */
+export const STAFF = ["園主（やまなみ 太一）", "家族（やまなみ 花）", "スタッフ（森）"] as const;
 
 export const ISSUER: Issuer = {
   name: "やまなみ果樹園",
@@ -307,8 +310,27 @@ const ORDERS: Order[] = [
   },
 ];
 
+/** 今シーズンの受付上限（箱）。収穫量に上限がある桃だけ（想定） */
+const LIMITS: Record<string, number> = { "momo-best": 20, "momo-home": 30 };
+
+export function demoCatalog(): Record<string, CatalogEntry> {
+  return Object.fromEntries(PRODUCTS.map((p) => [p.id, { shipWindow: p.shipWindow, limit: LIMITS[p.id] ?? null }]));
+}
+
+/** 注文の商品に、そのときの発送時期のめどを写す */
+function withSnapshot(orders: Order[]): Order[] {
+  const byId = new Map(PRODUCTS.map((p) => [p.id, p.shipWindow]));
+  return orders.map((o) => ({
+    ...o,
+    destinations: o.destinations.map((d) => ({
+      ...d,
+      items: d.items.map((it) => ({ ...it, shipWindow: it.shipWindow ?? byId.get(it.productId) })),
+    })),
+  }));
+}
+
 export function createDemoState(): OrdersState {
-  return structuredClone({ version: 2, orders: ORDERS, customers: CUSTOMERS, nextCode: ORDERS.length });
+  return structuredClone({ version: 2, orders: withSnapshot(ORDERS), customers: CUSTOMERS, nextCode: ORDERS.length, catalog: demoCatalog() });
 }
 
 /**
@@ -321,6 +343,8 @@ export function upgradeState(s: { version?: number } & Partial<Omit<OrdersState,
   const demo = new Map(CUSTOMERS.map((c) => [c.id, c]));
   return {
     ...(s as OrdersState),
+    orders: withSnapshot(s.orders),
+    catalog: s.catalog ?? demoCatalog(),
     customers: s.customers.map((c) => (c.kana || !demo.get(c.id)?.kana ? c : { ...c, kana: demo.get(c.id)!.kana })),
   };
 }

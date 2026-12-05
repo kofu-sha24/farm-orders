@@ -1,6 +1,7 @@
 import { addDays, daysBetween } from "./dates";
 import { PRODUCTS } from "./demo-data";
 import type {
+  CatalogEntry,
   Customer,
   Destination,
   Issuer,
@@ -239,6 +240,8 @@ export function addOrder(
     newCustomer: NewCustomer | null;
     destinations: Omit<Destination, "id" | "status">[];
     memo: string;
+    takenBy?: string;
+    createdAt?: string;
   },
   makeId: () => string,
 ): { state: OrdersState; order: Order } {
@@ -262,9 +265,13 @@ export function addOrder(
     customerId,
     payment: input.payment,
     memo: input.memo,
+    ...(input.takenBy ? { takenBy: input.takenBy } : {}),
+    ...(input.createdAt ? { createdAt: input.createdAt } : {}),
     destinations: input.destinations.map((d, i) => ({
       ...d,
-      items: d.items.filter((it) => it.qty > 0),
+      items: d.items
+        .filter((it) => it.qty > 0)
+        .map((it) => ({ ...it, shipWindow: it.shipWindow || s.catalog[it.productId]?.shipWindow || productOf(it.productId).shipWindow })),
       id: `${orderId}-${i + 1}`,
       status: "受付",
     })),
@@ -466,7 +473,7 @@ export function buildInvoice(s: OrdersState, orderId: string, pricing: Pricing):
 
 /** 発送予定の目安（届け先の商品のうち、いちばん遅いもの）。商品が1つもなければ null */
 export function shipWindowOf(d: Pick<Destination, "items">): string[] {
-  return [...new Set(d.items.filter((it) => it.qty > 0).map((it) => productOf(it.productId).shipWindow))];
+  return [...new Set(d.items.filter((it) => it.qty > 0).map((it) => it.shipWindow || productOf(it.productId).shipWindow))];
 }
 
 /** お客さんに送る「振込のご案内」の文（LINE・メールにそのまま貼る） */
@@ -896,4 +903,32 @@ export function orderReadback(
 
 function formatMd(date: string): string {
   return `${Number(date.slice(5, 7))}月${Number(date.slice(8, 10))}日`;
+}
+
+// ───────── 商品の設定（発送時期のめど・受付上限） ─────────
+
+/** 今シーズンに受けた数（箱） */
+export function orderedCount(s: OrdersState, productId: string): number {
+  return s.orders.reduce((n, o) => n + o.destinations.reduce((m, d) => m + d.items.filter((it) => it.productId === productId).reduce((k, it) => k + it.qty, 0), 0), 0);
+}
+
+/** 受付上限まであと何箱か。上限がなければ null */
+export function remainingOf(s: OrdersState, productId: string): number | null {
+  const limit = s.catalog[productId]?.limit ?? null;
+  return limit === null ? null : Math.max(0, limit - orderedCount(s, productId));
+}
+
+export function setCatalog(s: OrdersState, productId: string, change: Partial<CatalogEntry>): OrdersState {
+  return { ...s, catalog: { ...s.catalog, [productId]: { ...s.catalog[productId], ...change } } };
+}
+
+/** 届け先1か所の発送時期のめどを、この注文だけ直す（天候で遅れるときなど） */
+export function setDestShipWindow(s: OrdersState, destId: string, text: string): OrdersState {
+  return {
+    ...s,
+    orders: s.orders.map((o) => ({
+      ...o,
+      destinations: o.destinations.map((d) => (d.id === destId ? { ...d, items: d.items.map((it) => ({ ...it, shipWindow: text })) } : d)),
+    })),
+  };
 }
