@@ -17,7 +17,7 @@ export function PaymentList() {
 
   const toGuide = newest.filter((o) => canAdvancePayment(o, "入金待ち"));
   const toConfirm = newest.filter((o) => canAdvancePayment(o, "入金済み"));
-  const beforeCheck = newest.filter((o) => o.payment === "振込" && paymentState(o) === "入金前" && !toGuide.includes(o));
+  const beforeCheck = newest.filter((o) => o.payment === "振込" && paymentState(o) === "未案内" && !toGuide.includes(o));
   const codWaiting = newest.flatMap((o) =>
     o.payment === "代引き" ? o.destinations.filter((d) => d.status === "発送済み").map((d) => ({ order: o, dest: d })) : [],
   );

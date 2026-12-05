@@ -13,7 +13,7 @@ const CHIP: Record<string, string> = {
   受付: "border-demo-line bg-demo text-demo-ink",
   確認済み: "border-muted bg-track text-foreground",
   入金待ち: "border-short bg-short-bg text-short-ink",
-  入金前: "border-muted bg-track text-foreground",
+  未案内: "border-muted bg-track text-foreground",
   入金済み: "border-primary bg-ok-bg text-ok-ink",
   梱包済み: "border-primary bg-ok-bg text-ok-ink",
   発送済み: "border-primary bg-primary text-on-primary",
@@ -26,7 +26,7 @@ export function StatusChip({ status, className = "" }: { status: string; classNa
   return (
     <span
       className={`inline-block shrink-0 whitespace-nowrap rounded-full border px-2.5 py-0.5 text-[13px] font-bold ${
-        CHIP[status] ?? CHIP.確認
+        CHIP[status] ?? CHIP.確認済み
       } ${className}`}
     >
       {status}

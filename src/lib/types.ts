@@ -37,6 +37,8 @@ export type Product = {
   price: number; // 税込
   season: string;
   shipWindow: string; // 発送予定の目安（例: 7月中旬〜8月上旬ごろ）
+  /** 発送時期の始まりと終わり "MM-DD"（年をまたいでもよい）。通年の商品は無し */
+  shipSeason?: { from: string; to: string };
 };
 
 export type Item = { productId: string; qty: number };
