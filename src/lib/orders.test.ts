@@ -31,6 +31,9 @@ import {
   sortByDue,
   taskSummary,
   workRows,
+  isComplete,
+  splitPastDone,
+  setShipStatus,
   lastOrderOf,
   lookupPostal,
   missingForOrder,
@@ -421,5 +424,33 @@ describe("商品の設定（発送時期のめど・受付上限）", () => {
     const s2 = setDestShipWindow(state, "o-e-1", "8月中旬ごろ（天候で遅れ）");
     expect(shipWindowOf(s2.orders.find((o) => o.code === "E")!.destinations[0])).toEqual(["8月中旬ごろ（天候で遅れ）"]);
     expect(shipWindowOf(dest("o-e-1"))).toEqual(["7月中旬〜8月上旬ごろ"]);
+  });
+});
+
+describe("完了と、過去分に畳む", () => {
+  const rows = workRows(state, DEMO_TODAY);
+  it("完了は、発送済み＋入金済み（代引きは代金受取済み）。片方だけは未完了", () => {
+    expect(isComplete("振込", "発送済み")).toBe(true);
+    expect(isComplete("代引き", "発送済み")).toBe(false); // 発送したが代金はまだ
+    expect(isComplete("代引き", "代金受取済み")).toBe(true);
+    expect(isComplete("振込", "入金済み")).toBe(false); // 入金したが発送はまだ
+    expect(rows.filter((r) => r.complete).map((r) => r.dest.id).sort()).toEqual(["o-c-1", "o-d-1"]);
+  });
+  it("完了から30日をこえたものだけ畳む。未完了は年をまたいでも残す", () => {
+    const { shown, past } = splitPastDone(rows, DEMO_TODAY);
+    expect(past.map((r) => r.dest.id)).toEqual(["o-c-1"]); // 前のシーズン（2025/12）の完了
+    expect(shown.map((r) => r.dest.id)).toContain("o-d-1"); // 6/22 完了は直近
+    const later = splitPastDone(workRows(state, "2027-03-01"), "2027-03-01");
+    expect(later.shown.every((r) => !r.complete)).toBe(true);
+    expect(later.shown.map((r) => r.dest.id)).toContain("o-b-1");
+  });
+  it("完了になった日を残す", () => {
+    const s2 = setShipStatus(state, "o-f-1", "代金受取済み", "2026-07-19");
+    expect(s2.orders.find((o) => o.code === "F")!.destinations[0].doneAt).toBe("2026-07-19");
+  });
+  it("しぼりこみは札の名前にそろえる", () => {
+    expect(rows.filter((r) => matchesFilter(r, "未案内", DEMO_TODAY)).map((r) => r.dest.id)).toEqual(["o-b-1"]);
+    expect(rows.filter((r) => matchesFilter(r, "受付", DEMO_TODAY)).map((r) => r.dest.id)).toEqual(["o-b-1"]);
+    expect(rows.filter((r) => matchesFilter(r, "完了", DEMO_TODAY))).toHaveLength(2);
   });
 });

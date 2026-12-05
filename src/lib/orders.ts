@@ -1,5 +1,5 @@
 import { addDays, daysBetween } from "./dates";
-import { PRODUCTS } from "./demo-data";
+import { DEMO_TODAY, PRODUCTS } from "./demo-data";
 import type {
   CatalogEntry,
   Customer,
@@ -192,12 +192,20 @@ export function advancePayment(s: OrdersState, orderId: string, to: "入金待�
   };
 }
 
-export function setShipStatus(s: OrdersState, destId: string, status: ShipStatus): OrdersState {
+/** 完了（発送済み＋入金済み。代引きは代金受取済み）か。振込は入金済みでないと発送できないので、発送済みで完了 */
+export function isComplete(payment: Payment, status: ShipStatus): boolean {
+  return payment === "振込" ? status === "発送済み" : status === "代金受取済み";
+}
+
+/** 届け先の状態を変える。完了になったら、その日を残す（過去分に畳むのに使う） */
+export function setShipStatus(s: OrdersState, destId: string, status: ShipStatus, today: string = DEMO_TODAY): OrdersState {
   return {
     ...s,
     orders: s.orders.map((o) => ({
       ...o,
-      destinations: o.destinations.map((d) => (d.id === destId ? { ...d, status } : d)),
+      destinations: o.destinations.map((d) =>
+        d.id === destId ? { ...d, status, doneAt: isComplete(o.payment, status) ? (d.doneAt ?? today) : undefined } : d,
+      ),
     })),
   };
 }
@@ -717,6 +725,10 @@ export type WorkRow = {
   urgency: Urgency;
   inSeason: boolean | null;
   action: NextAction;
+  /** 完了（発送済み＋入金済み、代引きは代金受取済み） */
+  complete: boolean;
+  /** 完了した日（古いデータで日付がなければ注文日） */
+  doneAt: string | null;
   /** 期限が近い順に並べるための日付（配達希望日 → 発送時期の始まり → 注文日） */
   due: string;
 };
@@ -734,28 +746,33 @@ export function workRows(s: OrdersState, today: string): WorkRow[] {
       urgency: urgencyOf(d, today),
       inSeason: inShipSeason(d, today),
       action: nextAction(o, d),
+      complete: isComplete(o.payment, d.status),
+      doneAt: isComplete(o.payment, d.status) ? (d.doneAt ?? o.receivedAt) : null,
       due: d.deliveryDate ?? shipSeasonStart(d, today) ?? o.receivedAt,
     })),
   );
 }
 
-export const WORK_FILTERS = ["すべて", "確認・案内", "入金待ち", "梱包待ち", "発送待ち", "発送済み", "贈答"] as const;
+/** しぼりこみ。札（お金・発送）の状態名と、上の件数の言葉にそろえる */
+export const WORK_FILTERS = ["すべて", "受付", "未案内", "入金待ち", "梱包待ち", "発送待ち", "完了", "贈答"] as const;
 export type WorkFilter = (typeof WORK_FILTERS)[number] | "本日発送" | "配達3日以内";
 
 export function matchesFilter(r: WorkRow, f: WorkFilter, today: string): boolean {
   switch (f) {
     case "すべて":
       return true;
-    case "確認・案内":
-      return r.action?.kind === "確認" || r.action?.kind === "案内";
+    case "受付":
+      return r.ship === "受付";
+    case "未案内":
+      return r.money === "未案内";
     case "入金待ち":
       return r.money === "入金待ち";
     case "梱包待ち":
       return r.action?.kind === "梱包";
     case "発送待ち":
       return r.ship === "梱包済み";
-    case "発送済み":
-      return r.ship === "発送済み";
+    case "完了":
+      return r.complete;
     case "贈答":
       return r.dest.options.noshi !== null;
     case "本日発送":
@@ -775,7 +792,7 @@ export function taskSummary(rows: WorkRow[], today: string) {
   };
 }
 
-/** 期限が近い順。発送ずみ（やることが残っていないもの）は下へ */
+/** 期限が近い順。発送済み（やることが残っていないもの）は下へ */
 export function sortByDue(rows: WorkRow[]): WorkRow[] {
   const doneRank = (r: WorkRow) => (r.ship === "発送済み" ? (r.action ? 1 : 2) : 0);
   return [...rows].sort(
@@ -931,4 +948,18 @@ export function setDestShipWindow(s: OrdersState, destId: string, text: string):
       destinations: o.destinations.map((d) => (d.id === destId ? { ...d, items: d.items.map((it) => ({ ...it, shipWindow: text })) } : d)),
     })),
   };
+}
+
+/** 完了してから何日までを一覧にそのまま出すか。それより前の完了は「完了（過去分）」に畳む */
+export const RECENT_DONE_DAYS = 30;
+
+/** 一覧にそのまま出す行と、畳む過去の完了に分ける。未完了は年をまたいでも必ず残す */
+export function splitPastDone(rows: WorkRow[], today: string, days = RECENT_DONE_DAYS): { shown: WorkRow[]; past: WorkRow[] } {
+  const isPast = (r: WorkRow) => r.complete && r.doneAt !== null && daysBetween(r.doneAt, today) > days;
+  return { shown: rows.filter((r) => !isPast(r)), past: rows.filter(isPast) };
+}
+
+/** 完了した日の新しい順 */
+export function sortByDone(rows: WorkRow[]): WorkRow[] {
+  return [...rows].sort((a, b) => (b.doneAt ?? "").localeCompare(a.doneAt ?? "") || a.order.code.localeCompare(b.order.code));
 }

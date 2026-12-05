@@ -50,6 +50,7 @@ export function WorkRowItem({ r, today }: { r: WorkRow; today: string }) {
           <span className="text-muted">発送</span>
           <StatusChip status={r.ship} />
         </span>
+        {r.complete && <span className="text-[13px] font-bold text-ok-ink">✓ 完了{r.doneAt ? `（${formatShort(r.doneAt)}）` : ""}</span>}
       </div>
       <p className="text-sm">
         <span className="text-muted">配達希望 </span>

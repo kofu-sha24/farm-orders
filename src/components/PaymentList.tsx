@@ -84,7 +84,7 @@ export function PaymentList() {
 
       {section(
         "代引きの代金受取待ち",
-        "発送ずみの代引きの届け先です。配送業者から代金が入ったら押します。",
+        "発送済みの代引きの届け先です。配送業者から代金が入ったら押します。",
         codWaiting.length,
         codWaiting.map(({ order: o, dest: d }) => (
           <li key={d.id} className="flex flex-col gap-2 rounded-xl border border-line bg-surface p-4">
@@ -119,7 +119,7 @@ export function PaymentList() {
       )}
 
       {section(
-        "入金ずみ",
+        "入金済み",
         "入金・代金の受取を確認した注文です。",
         done.length,
         done.map((o) => (
